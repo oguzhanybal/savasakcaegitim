@@ -2457,8 +2457,9 @@ export default function DersProgrami() {
   //
   // Kural iki yönlü çalışıyor:
   // 1) SİLİNEN dersler: hâlâ aktifse HER ZAMAN gösterilir, pasifse sadece
-  //    pasif yapıldığı tarih (pasif_tarihi) D'den sonraysa ya da D'nin
-  //    kendisiyse gösterilir (bkz. sil() içindeki .gt() → pasif_tarihi mantığı).
+  //    pasif yapıldığı tarih (pasif_tarihi) D'den KESİNLİKLE SONRAYSA
+  //    gösterilir (bkz. aşağıdaki "DÜZELTME 3" -- D'nin KENDİSİ artık hiç
+  //    sayılmıyor, bkz. not).
   // 2) YENİ EKLENEN dersler: bu, ikinci bir hatanın da kök nedeniydi — "bir
   //    hafta sonrasına yeni ders açınca, bir hafta ÖNCESİNE dönüldüğünde de
   //    o ders 'vardı ama yoklaması alınmamış' gibi görünüyor" şikâyeti.
@@ -2467,17 +2468,22 @@ export default function DersProgrami() {
   //    aktif bir ders, sadece created_at'i (oluşturulma tarihi) D'den sonra
   //    DEĞİLSE (yani D'de zaten var olduğu tarihte) gösteriliyor.
   //
-  // 3) DÜZELTME: "D'nin kendisiyse gösterilir" kuralı, D=BUGÜN olduğunda
-  //    sorun çıkarıyordu — bugün bir dersi silip (ör. öğretmeni değiştirmek
-  //    için) hemen Günlük Müsaitlik'e bakınca, pasif_tarihi = bugün olduğu
-  //    için hücre hâlâ DOLU görünmeye devam ediyor, yerine başka öğretmen
-  //    atanamıyordu ("silinmiyor" şikâyeti). Bu "D'nin kendisi de sayılır"
-  //    kuralı asıl GEÇMİŞ bir güne (◀ ile geri dönülen, tamamen geride kalmış
-  //    bir tarihe) bakarken "o gün gerçekten oradaydı" göstermek içindi —
-  //    BUGÜN için silme her zaman ANINDA yansımalı. Bu yüzden artık D=BUGÜN
-  //    özel durumunda, viewed tarih de bugünse silinen ders hemen kayboluyor;
-  //    D bugünden ÖNCEki bir tarihse (gerçekten geçmiş bir gün) eskisi gibi
-  //    "o gün oradaydı" diye görünmeye devam ediyor.
+  // 3) DÜZELTME (2026-11): "pasif_tarihi'nin KENDİSİ de sayılır (gösterilir)"
+  //    kuralı DAHA ÖNCE sadece D=BUGÜN özel durumunda devre dışı
+  //    bırakılıyordu (bugün silinen bir ders hemen kaybolsun diye) — ama bu
+  //    istisna SADECE o gün hâlâ "bugün" İKEN çalışıyordu. Birkaç gün sonra
+  //    takvim ilerleyip o tarih artık "bugün" olmaktan çıkınca, istisna
+  //    devre dışı kalıyor ve genel kural ("pasif_tarihi'nin kendisi de
+  //    sayılır") yeniden devreye girip SİLİNMİŞ ders o güne dönüldüğünde
+  //    hortlak gibi GERİ GELİYORDU (kullanıcı bildirimi: "19.11'de sildim,
+  //    o gün kayboldu, ama bugün 22.11 olunca 19.11'e bakınca ders yine
+  //    görünüyor" — bkz. Suat Kara/Hakan Adil vakası, dört ders saati).
+  //    Kalıcı çözüm: "pasif_tarihi'nin kendisi de sayılır" kuralı TAMAMEN
+  //    kaldırıldı — artık D=pasif_tarihi (D'nin KENDİSİ) HER ZAMAN gizli,
+  //    ister bugün ister geçmişte bir tarih olsun; D SADECE pasif_tarihi'nden
+  //    KESİNLİKLE ÖNCEki bir günse ders hâlâ "o gün oradaydı" diye görünmeye
+  //    devam ediyor. Böylece hem bugün silme hâlâ anında yansıyor hem de
+  //    günler sonra o tarihe dönülünce ders bir daha asla geri gelmiyor.
   // ÖNEMLİ DÜZELTME 4: bu filtre önceden bir slotta (sınıf+gün+saat) o
   // tarihte "geçerli" sayılan TÜM satırları döndürüyordu — ama bir ders
   // başka bir öğretmene devredildiğinde, admin genelde önce YENİ öğretmen
@@ -2490,7 +2496,6 @@ export default function DersProgrami() {
   // o tarihten önce/o tarihte başlamış olanların EN YENİSİ seçiliyor.
   const musaitlikIcinProgram = useMemo(() => {
     if (!musaitlikTarihi) return program
-    const bugun = yerelBugunTarihi()
     const gruplar = new Map() // sınıf+gün+saat -> satır dizisi
     for (const d of programTum) {
       const anahtar = `${d.sinif_id || d.id}|${d.gun}|${d.baslangic_saat}-${d.bitis_saat}`
@@ -2513,8 +2518,10 @@ export default function DersProgrami() {
         const esasTarih = esasTarihHesapla(d)
         if (esasTarih && esasTarih > musaitlikTarihi) continue
         if (d.aktif === false) {
-          if (!d.pasif_tarihi || musaitlikTarihi > d.pasif_tarihi) continue
-          if (musaitlikTarihi === d.pasif_tarihi && musaitlikTarihi === bugun) continue
+          // >= : pasif_tarihi'nin KENDİSİ de artık HER ZAMAN gizli (bkz.
+          // yukarıdaki "DÜZELTME (2026-11)" notu) -- sadece KESİNLİKLE
+          // ÖNCEki bir tarihte ders hâlâ "o gün oradaydı" diye gösteriliyor.
+          if (!d.pasif_tarihi || musaitlikTarihi >= d.pasif_tarihi) continue
         }
         const karsilastirma = `${esasTarih || ''}T${d.created_at || ''}`
         const enYeniKarsilastirma =
