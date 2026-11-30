@@ -114,7 +114,17 @@ export default function KantinAlisDokumu({ alislar, hedefDonem = null }) {
         )}
       </div>
 
-      {gosterilenGruplar.map(([anahtar, grupAlislari]) => {
+      {/* Kantin alışverişleri bazen yapıldığı günde değil, birkaç gün gecikmeyle
+          sisteme işlenebiliyor — velilerin tabloda gördüğu tarihi "işlemin
+          gerçekleştiği gün" sanıp şaşırmaması için dikkat çekici bir kutu
+          (kullanıcı isteğiyle; pdfOlustur.js'teki kutuyla aynı mantık,
+          BireBir.jsx/DersProgrami.jsx'teki "Taslak Modu" bandıyla aynı kalıp).
+          no-print DEĞİL — yazdırılan/PDF alınan sayfada da görünsün isteniyor. */}
+            <div className="flex items-start gap-2 bg-orange-50 border-l-[3px] border-orange-400 rounded-r-lg px-3 py-2 mb-3 text-xs sm:text-sm font-bold text-orange-700">
+                <span>⚠️</span>
+                                <span>Not: Kantin alışverişleri bazen yapıldığı gün değil, birkaç gün gecikmeyle sisteme işlenebiliyor. Aşağıdaki tarihler, alışverişin kayda geçirildiği günü gösteriyor olabilir.</span>            </div>
+
+            {gosterilenGruplar.map(([anahtar, grupAlislari]) => {
         const grupToplami = grupAlislari.reduce((t, a) => t + a.tutar, 0)
         return (
           <div key={anahtar} className="mb-4">
