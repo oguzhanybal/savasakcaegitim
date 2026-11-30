@@ -383,6 +383,22 @@ export async function ekstrePdfOlustur(veri) {
 
   if (veri.kantinAlislari.length > 0) {
     bolumBasligi('Kantin Alış Dökümü')
+    // Kantin alışları bazen yapıldığı günde değil, birkaç gün gecikmeyle
+    // sisteme işlenebiliyor — velilerin tabloda gördüğü tarihi "işlemin
+    // gerçekleştiği gün" sanıp şaşırmaması için kalın/turuncu (sitede de
+    // "dikkat" anlamında kullanılan renk) bir not ekleniyor (kullanıcı
+    // isteğiyle).
+    doc.setFontSize(9.5)
+    doc.setFont(font, 'bold')
+    doc.setTextColor(...ORANGE)
+    const kantinNotSatirlari = doc.splitTextToSize(
+      'Not: Kantin alışverişleri bazen yapıldığı gün değil, birkaç gün gecikmeyle sisteme işlenebiliyor. Aşağıdaki tarihler, alışverişin kayda geçirildiği günü gösteriyor olabilir.',
+      sayfaGenisligi - kenar * 2
+    )
+    doc.text(kantinNotSatirlari, kenar, y)
+    y += kantinNotSatirlari.length * 11 + 6
+    doc.setFont(font, 'normal')
+    doc.setTextColor(30, 30, 30)
     doc.autoTable({
       startY: y,
       margin: { left: kenar, right: kenar },
