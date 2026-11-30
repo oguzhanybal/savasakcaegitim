@@ -388,15 +388,26 @@ export async function ekstrePdfOlustur(veri) {
     // gerçekleştiği gün" sanıp şaşırmaması için kalın/turuncu (sitede de
     // "dikkat" anlamında kullanılan renk) bir not ekleniyor (kullanıcı
     // isteğiyle).
+    // Düz metin yerine turuncu zeminli/şeritli bir "dikkat kutusu" — kullanıcı
+    // ekran görüntüsünde notun başlığa ve tabloya yapışık/sıkışık durduğunu
+    // belirtip daha dikkat çekici bir kutu istedi; önizlemesi onaylandı.
     doc.setFontSize(9.5)
     doc.setFont(font, 'bold')
-    doc.setTextColor(...ORANGE)
+    const notIcPaddingX = 10
+    const notIcPaddingY = 8
+    const notSatirYuksekligi = 11
     const kantinNotSatirlari = doc.splitTextToSize(
       'Not: Kantin alışverişleri bazen yapıldığı gün değil, birkaç gün gecikmeyle sisteme işlenebiliyor. Aşağıdaki tarihler, alışverişin kayda geçirildiği günü gösteriyor olabilir.',
-      sayfaGenisligi - kenar * 2
+      sayfaGenisligi - kenar * 2 - notIcPaddingX * 2
     )
-    doc.text(kantinNotSatirlari, kenar, y)
-    y += kantinNotSatirlari.length * 11 + 6
+    const notKutuYuksekligi = kantinNotSatirlari.length * notSatirYuksekligi + notIcPaddingY * 2
+    doc.setFillColor(...ORANGE_ACIK)
+    doc.rect(kenar, y, sayfaGenisligi - kenar * 2, notKutuYuksekligi, 'F')
+    doc.setFillColor(...ORANGE)
+    doc.rect(kenar, y, 3, notKutuYuksekligi, 'F')
+    doc.setTextColor(...ORANGE)
+    doc.text(kantinNotSatirlari, kenar + notIcPaddingX, y + notIcPaddingY + 8)
+    y += notKutuYuksekligi + 10
     doc.setFont(font, 'normal')
     doc.setTextColor(30, 30, 30)
     doc.autoTable({
