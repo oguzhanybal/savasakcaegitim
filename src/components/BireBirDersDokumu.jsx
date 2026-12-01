@@ -46,6 +46,16 @@ function yerelBugunTarihi() {
 // görünsün diye — herkesin bir arada olduğu, kişiye göre AYRILMAMIŞ genel bir
 // dökümde ikisi de gerekiyor). O durumda her ders öğesinde ayrıca
 // ikinciTarafAdi (ve opsiyonel ikinciTarafBransi) alanları beklenir.
+// gruplaIkinciTarafaGore (opsiyonel, varsayılan false): true verilirse, her dönem
+// grubundaki (ay/hafta/gün) ders satırları İKİNCİ taraf adına (ikinciTarafAdi)
+// göre gruplandırılır — ör. Ekstre.jsx'te Fatura Ortağı (ör. kardeşler)
+// birleşik görünümünde, dersler artık tarihe göre karışık/iç içe değil, önce bir
+// öğrencinin tüm dersleri (kendi içinde yine tarihe göre), sonra diğerininki
+// şeklinde "sırayla" görünsün diye (kullanıcı isteği). Array.sort kararlı
+// (stable) olduğu için, zaten tarihe göre sıralı gelen listeyi sadece isme göre
+// sıralamak her öğrencinin KENDİ dersleri arasındaki tarih sırasını bozmaz.
+// Varsayılan false olduğu için bunu AÇIKÇA istemeyen hiçbir ekran (Öğretmen
+// Ekstresi, Genel Bire Bir Ekstre, Muhasebe) etkilenmez.
 // onDonemDegisti (opsiyonel): verilirse, bu bileşenin O AN ekranda GÖSTERDİĞİ
 // dönem (periyot + seçili anahtar) her değiştiğinde { periyot, anahtar }
 // şeklinde çağrılır — ör. OgretmenEkstre.jsx'teki "VERİLEN DERS" özet kutusu,
@@ -58,6 +68,7 @@ export default function BireBirDersDokumu({
   baslangicPeriyot = 'ay',
   hedefDonem = null,
   ikinciTarafBasligi = null,
+  gruplaIkinciTarafaGore = false,
   onDonemDegisti = null,
   // tutarGizle: true verilirse (ör. OgretmenEkstre.jsx'te öğretmen KENDİ
   // dökümünü görürken — kullanıcı isteğiyle, öğretmenler ücret bilgisini hiçbir
@@ -242,6 +253,15 @@ export default function BireBirDersDokumu({
 
         const sutunSayisi = (ikinciTarafBasligi ? 5 : 4) + (turGoster ? 1 : 0) - (tutarGizle ? 1 : 0)
 
+                        // gruplaIkinciTarafaGore açıksa (bkz. prop açıklaması), tabloya verilen
+        // listeyi ikinciTarafAdi'ya göre sıralıyoruz. sort() kararlı (stable)
+        // olduğu için, zaten tarihe göre sıralı gelen dersler içinde her ismin
+        // KENDİ sırası bozulmuyor, sadece aynı isimdekiler bir araya toplanıyor.
+        const diziyiSirala = (liste) =>
+          gruplaIkinciTarafaGore
+            ? [...liste].sort((a, b) => (a.ikinciTarafAdi || '').localeCompare(b.ikinciTarafAdi || '', 'tr'))
+            : liste
+
         const tabloYaz = (dersListesi, toplam) => (
           <table className="w-full text-xs sm:text-sm border border-gray-200 rounded-lg overflow-hidden">
             <thead>
@@ -307,11 +327,11 @@ export default function BireBirDersDokumu({
                   <p className="text-sm font-bold text-white bg-navy rounded-lg px-3 py-1.5 mb-2 tracking-wide bire-bir-donem-baslik">
                     {GUNLER[gunNumaraTarihten(tarih)]} — {new Date(tarih + 'T12:00:00').toLocaleDateString('tr-TR')}
                   </p>
-                  {tabloYaz(gunDersleri, gunDersleri.reduce((t, d) => t + d.tutar, 0))}
+                  {tabloYaz(diziyiSirala(gunDersleri), gunDersleri.reduce((t, d) => t + d.tutar, 0))}
                 </div>
               ))
             ) : (
-              tabloYaz(grupDersleri, grupToplami)
+              tabloYaz(diziyiSirala(grupDersleri), grupToplami)
             )}
           </div>
         )
