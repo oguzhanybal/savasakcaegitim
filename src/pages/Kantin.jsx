@@ -9,6 +9,11 @@ function yerelBugunTarihi() {
   const n = new Date()
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`
 }
+// "19 Kasım 2026" gibi okunabilir bir etiket — geçmiş bir güne kayıt
+// girerken başlıklarda/uyarılarda kullanılıyor.
+function tarihEtiketi(tarih) {
+    return new Date(tarih + 'T12:00:00').toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' })
+}
 
 // Yeni bir ürün için 8 haneli, rakamlardan oluşan bir barkod üretir (zamana
 // dayalı olduğu için pratikte hiç çakışmaz). Elle barkod girmeye gerek yok.
@@ -554,6 +559,11 @@ export default function Kantin() {
   const [alislar, setAlislar] = useState([])
   const [loading, setLoading] = useState(true)
   const ilkYuklemeTamamRef = useRef(false)
+  // Kullanıcı isteği: "Satış Ekle" ekranından geçmiş bir güne de kayıt
+  // girilebilsin — varsayılan bugün, ama değiştirilebilir. Değiştirildiğinde
+  // hem yeni eklenen ürünler bu tarihe kaydediliyor hem de alttaki liste bu
+  // güne ait alışları gösteriyor (bkz. veriyiYenile, urunEkle).
+  const [seciliTarih, setSeciliTarih] = useState(yerelBugunTarihi)
 
   const [ogrenciId, setOgrenciId] = useState('')
   const [ogrenciArama, setOgrenciArama] = useState('')
@@ -689,11 +699,10 @@ export default function Kantin() {
 
   function veriyiYenile() {
     if (!ilkYuklemeTamamRef.current) setLoading(true)
-    const bugun = yerelBugunTarihi()
     Promise.all([
       supabase.from('ogrenciler').select('*').order('ad_soyad'),
       supabase.from('kantin_urunler').select('*').order('ad'),
-      supabase.from('kantin_alislar').select('*').eq('tarih', bugun).order('created_at', { ascending: false }),
+      supabase.from('kantin_alislar').select('*').eq('tarih', seciliTarih).order('created_at', { ascending: false }),
     ]).then(([o, u, a]) => {
       setOgrenciler((o.data || []).filter((x) => (x.durum || 'aktif') === 'aktif'))
       setUrunler(u.data || [])
@@ -705,8 +714,11 @@ export default function Kantin() {
 
   useEffect(() => {
     veriyiYenile()
+    // Kullanıcı isteği: "Satış Ekle" ekranından geçmiş bir güne kayıt girilebilsin.
+    // Seçili tarih değiştiğinde veriyiYenile() yeniden çağrılmalı ki hem ürün
+    // listesi hem de alttaki alışlar o güne göre gelsin.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [seciliTarih])
 
   useEffect(() => {
     if (loading) return
@@ -780,7 +792,7 @@ export default function Kantin() {
       birim_fiyat: urun.fiyat,
       adet,
       tutar: Number(urun.fiyat) * Number(adet),
-      tarih: yerelBugunTarihi(),
+      tarih: seciliTarih,
     })
     setEkleniyorUrunId(null)
     let sonuc
@@ -1123,6 +1135,39 @@ export default function Kantin() {
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
         <p className="font-semibold text-gray-700 mb-3">Satış Ekle</p>
+
+        <div className="flex flex-wrap items-end gap-3 mb-4">
+          <div className="min-w-[160px]">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Tarih</label>
+            <input
+                            type="date"
+                            value={seciliTarih}
+                            max={yerelBugunTarihi()}
+                            onChange={(e) => e.target.value && setSeciliTarih(e.target.value)}
+                            className="px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue"
+                          />
+          </div>
+          {seciliTarih !== yerelBugunTarihi() && (
+      <button
+                      type="button"
+                      onClick={() => setSeciliTarih(yerelBugunTarihi())}
+                      className="text-sm font-semibold text-navy underline hover:no-underline mb-2.5"
+                    >
+        Bugüne dön
+      </button>
+      )}
+        </div>
+
+        {/* Kullanıcı isteği: geçmiş bir güne kayıt girerken, kantin
+                    görevlisinin yanlışlıkla bugüne kaydettiğini sanmaması için aynı
+                                "dikkat kutusu" deseni (bkz. KantinAlisDokumu.jsx/pdfOlustur.js). */}
+        {seciliTarih !== yerelBugunTarihi() && (
+      <div className="flex items-center gap-2 bg-orange-50 border-l-[3px] border-orange-400 rounded-r-lg px-3 py-2 mb-4 text-sm font-bold text-orange-700">
+        <span>⚠️</span>
+        <span>{tarihEtiketi(seciliTarih)} tarihine kayıt giriyorsunuz — bugüne değil.</span>
+      </div>
+      )}
+        
         <div className="flex flex-wrap gap-3 items-end mb-4">
           <div className="flex-1 min-w-[220px] relative">
             <label className="block text-sm font-medium text-gray-700 mb-1">Öğrenci</label>
@@ -1424,10 +1469,14 @@ export default function Kantin() {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto" style={{ touchAction: 'pan-x pan-y' }}>
         <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between flex-wrap gap-2">
           <div>
-            <h2 className="font-semibold text-gray-700">Bugünkü Alışlar</h2>
+            <h2 className="font-semibold text-gray-700">
+              {seciliTarih === yerelBugunTarihi() ? 'Bugünkü Alışlar' : `${tarihEtiketi(seciliTarih)} Alışları`}
+            </h2>
             <p className="text-xs text-gray-400 mt-0.5">Yanlış girilen bir satırı "Sil" ile geri alabilirsiniz.</p>
           </div>
-          <p className="text-sm font-semibold text-navy">Bugünün Toplamı: {paraFormat(gununToplami)}</p>
+          <p className="text-sm font-semibold text-navy">
+            {seciliTarih === yerelBugunTarihi() ? 'Bugünün' : 'Günün'} Toplamı: {paraFormat(gununToplami)}
+          </p>
         </div>
         <table className="w-full text-sm min-w-[560px]">
           <thead>
@@ -1443,7 +1492,9 @@ export default function Kantin() {
           <tbody>
             {alislar.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-400">Bugün henüz kayıt yok.</td>
+                <td colSpan={6} className="px-4 py-6 text-center text-gray-400">
+                  {seciliTarih === yerelBugunTarihi() ? 'Bugün' : 'Bu günde'} henüz kayıt yok.
+                </td>
               </tr>
             )}
             {alislar.map((a) => (
