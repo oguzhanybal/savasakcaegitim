@@ -316,6 +316,17 @@ function OgrenciEkstreBolumu({ ogrenciId, seciliAy, baslikPaylasili }) {
                   <td className="py-1 font-semibold text-gray-600">Bilgilendirme Dönemi</td>
                   <td className="py-1">{new Date(seciliAy + '-01').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</td>
                 </tr>
+                {/* Kullanıcı isteği: Fatura Ortağı varsa isimleri sadece ekrandaki
+                    (no-print) mor bilgi kutusunda değil, veliye giden PDF/çıktıda
+                    da görünsün diye — bu satır yazdırmada da görünür kalıyor.
+                    Fatura ortağı olmayan öğrencilerde bu satır hiç render edilmiyor,
+                    yani mevcut görünüm tamamen aynı kalıyor. */}
+                {faturaDigerleri.length > 0 && (
+                  <tr>
+                    <td className="py-1 font-semibold text-gray-600">Fatura Ortağı</td>
+                    <td className="py-1">{faturaDigerleri.map((o) => o.ad_soyad).join(', ')}</td>
+                  </tr>
+                )}
               </tbody>
             </table>
 
@@ -420,7 +431,7 @@ function OgrenciEkstreBolumu({ ogrenciId, seciliAy, baslikPaylasili }) {
                     ikinciTarafAdi: d.ogrenciAdi,
                   }))}
                   karsiTarafBasligi="Öğretmen"
-                  {...(faturaDigerleri.length > 0 ? { ikinciTarafBasligi: 'Öğrenci' } : {})}
+                  {...(faturaDigerleri.length > 0 ? { ikinciTarafBasligi: 'Öğrenci', gruplaIkinciTarafaGore: true } : {})}
                   hedefDonem={`${seciliAy}-01`}
                 />
               </div>
