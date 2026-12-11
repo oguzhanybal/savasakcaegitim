@@ -644,11 +644,17 @@ export function odevBildirimMesajiOlustur({ kimeGonderiliyor, ogrenciAdi, ders, 
   const sonTarihMetni = sonTarih
     ? new Date(sonTarih + 'T12:00:00').toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' })
     : null
+  // Başlığın (ve ders/açıklamanın) başında/sonunda yanlışlıkla bırakılmış bir
+  // boşluk olursa, "*${baslik}*" içindeki kapanış yıldızı metne bitişik
+  // olmaz ve WhatsApp'ta kalın yazı ÇALIŞMAZ — bu yüzden burada trim()
+  // ediyoruz (Odev.jsx'te veritabanına kaydedilen baslik.trim() ile AYNI
+  // temizlenmiş hali mesaja da gitsin diye).
+  const baslikTemiz = (baslik || '').trim()
   return (
     `${selamlamaSatiri(kimeGonderiliyor)}\n${ogrenciAdi} için yeni bir ödev girildi` +
-    `${ders ? ` (${ders})` : ''}:\n` +
-    `*${baslik}*\n` +
-    (aciklama ? `${aciklama}\n` : '') +
+    `${ders ? ` (${ders.trim()})` : ''}:\n` +
+    `*${baslikTemiz}*\n` +
+    (aciklama ? `${aciklama.trim()}\n` : '') +
     (sonTarihMetni ? `Son tarih: ${sonTarihMetni}\n` : '') +
     `İyi çalışmalar dileriz.\nSavaş Akça Eğitim`
   )
