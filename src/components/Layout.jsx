@@ -44,6 +44,7 @@ function menuOlustur(rol, kendiProfileId, hatirlatmaSayisi) {
           { to: '/ogretmen-ekstresi', label: 'Öğretmen Ekstresi' },
           { to: '/toplu-ekstre', label: 'Toplu Ekstre' },
           { to: '/gelir-raporu', label: 'Gelir Raporu' },
+          { to: '/aylik-tahsilat', label: 'Aylık Tahsilat' },
           { to: '/giderler', label: 'Giderler' },
           { to: '/aylik-ozet', label: 'Aylık Özet' },
           { to: '/borc-yaslandirma', label: 'Borç Yaşlandırma' },
