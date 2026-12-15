@@ -175,11 +175,24 @@ export default function AylikTahsilat() {
     return [...tumAylar].sort((a, b) => (a < b ? 1 : -1))
   }, [aySatirlari, borcDetayMap])
 
-  // Veri geldikten sonra, henüz bir ay seçilmediyse en güncel ayı varsayılan
-  // seç (aylar en yeniden en eskiye sıralı, bkz. yukarıdaki useMemo).
+  // Veri geldikten sonra, henüz bir ay seçilmediyse varsayılan ayı seç.
+  // ÖNEMLİ: artık "aylar" listesi henüz hiç ödemesi olmayan, sadece gelecekteki
+  // taksit vadeleri yüzünden var olan ayları da içerebiliyor (bkz. yukarıdaki
+  // "tumAylar" birleşimi) — bu yüzden basitçe aylar[0] (en yeni anahtar)
+  // seçilirse sayfa boş/ileri tarihli bir ayla açılabiliyordu. Bunun yerine
+  // öncelik sırası: (1) içinde bulunulan takvim ayı listede varsa o, (2) yoksa
+  // GERÇEKTEN ödeme kaydı olan en güncel ay, (3) o da yoksa (hiç ödeme
+  // girilmemişse) listenin en yenisi.
   useEffect(() => {
-    if (!seciliAy && aylar.length > 0) setSeciliAy(aylar[0])
-  }, [aylar, seciliAy])
+    if (seciliAy || aylar.length === 0) return
+    const simdikiAy = ayAnahtari(new Date())
+    if (aylar.includes(simdikiAy)) {
+      setSeciliAy(simdikiAy)
+      return
+    }
+    const odemeAylari = [...aySatirlari.keys()].sort((a, b) => (a < b ? 1 : -1))
+    setSeciliAy(odemeAylari[0] || aylar[0])
+  }, [aylar, aySatirlari, seciliAy])
 
   const seciliSatir = seciliAy ? aySatirlari.get(seciliAy) : null
 
@@ -258,7 +271,7 @@ export default function AylikTahsilat() {
           <p className="text-2xl font-bold text-navy mt-1">{paraFormat(genelToplam)}</p>
         </div>
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-          <p className="text-sm text-gray-500 font-medium">Ödeme Kaydı Olan Ay Sayısı</p>
+          <p className="text-sm text-gray-500 font-medium">Listelenen Ay Sayısı</p>
           <p className="text-2xl font-bold text-navy mt-1">{aylar.length}</p>
         </div>
         {seciliSatir && (
