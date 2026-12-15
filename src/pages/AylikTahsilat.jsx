@@ -55,6 +55,11 @@ export default function AylikTahsilat() {
   // sırasını belirler, kullanıcı isteğiyle tercih edilebilir yapıldı
   // (bkz. aşağıdaki ogrenciGruplari useMemo'su). Varsayılan: yeniyeEskiye.
   const [siralamaYonu, setSiralamaYonu] = useState('yeniyeEskiye')
+  // "Tahsilat Bekleyenler" paneli kullanıcı isteğiyle artık sayfa açılır
+  // açılmaz otomatik görünmüyor (ekrana sığmıyordu) — kullanıcı KPI kartına
+  // tıklayınca popup olarak açılıyor (GelirRaporu.jsx'teki hücre-detay
+  // popup'uyla AYNI desen).
+  const [bekleyenlerAcik, setBekleyenlerAcik] = useState(false)
 
   useEffect(() => {
     // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): bu sayfa TÜM
@@ -287,10 +292,15 @@ export default function AylikTahsilat() {
           </>
         )}
         {seciliAy && (
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <button
+            type="button"
+            onClick={() => setBekleyenlerAcik(true)}
+            title="Listeyi görmek için tıklayın"
+            className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 text-left hover:border-red-200 hover:bg-red-50/40 transition-colors"
+          >
             <p className="text-sm text-gray-500 font-medium capitalize">{ayEtiketi(seciliAy)} Tahsilat Bekleyen</p>
             <p className="text-2xl font-bold text-red-600 mt-1">{tahsilatBekleyenler.length}</p>
-          </div>
+          </button>
         )}
       </div>
 
@@ -335,95 +345,115 @@ export default function AylikTahsilat() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
-        <div className="xl:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-navy text-white text-left">
-                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Öğrenci</th>
-                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Ödemeler (Tarih · Kalem)</th>
-                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right align-bottom">Toplam</th>
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="bg-navy text-white text-left">
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Öğrenci</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Ödemeler (Tarih · Kalem)</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right align-bottom">Toplam</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ogrenciGruplari.length === 0 && (
+              <tr>
+                <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
+                  Bu ayda ödeme kaydı yok.
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {ogrenciGruplari.length === 0 && (
-                <tr>
-                  <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
-                    Bu ayda ödeme kaydı yok.
-                  </td>
-                </tr>
-              )}
-              {ogrenciGruplari.map((g, i) => (
-                <tr key={g.ad} className={i % 2 ? 'bg-gray-50' : ''}>
-                  <td className="px-4 py-2 text-gray-800 align-top whitespace-nowrap">{g.ad}</td>
-                  <td className="px-4 py-2 align-top">
-                    <div className="flex flex-col gap-1">
-                      {g.odemeler.map((o) => (
-                        <div key={o.id} className="flex items-baseline justify-between gap-4">
-                          <span className="text-gray-500 text-xs whitespace-nowrap">
-                            {tarihFormat(o.tarih)} · {o.kalem}
-                          </span>
-                          <span className="text-gray-700 font-medium whitespace-nowrap">{paraFormat(o.tutar)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2 text-right font-semibold text-navy align-top whitespace-nowrap">
-                    {paraFormat(g.toplam)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {ogrenciGruplari.length > 0 && (
-              <tfoot>
-                <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
-                  <td className="px-4 py-3 text-gray-800" colSpan={2}>
-                    Toplam
-                  </td>
-                  <td className="px-4 py-3 text-right text-green-700">
-                    {paraFormat(ogrenciGruplari.reduce((s, g) => s + g.toplam, 0))}
-                  </td>
-                </tr>
-              </tfoot>
             )}
-          </table>
-        </div>
-
-        {/* "Tahsilat Bekleyenler" — kullanıcı isteğiyle eklendi: o ay taksidi/
-            borcu olup bunu tam kapatmamış (hiç ödememiş ya da eksik ödemiş)
-            öğrencileri, ana tablonun YANINDA ayrı bir panelde gösterir. */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
-          <div className="sticky top-0 bg-white border-b border-gray-100 px-4 py-3">
-            <p className="font-semibold text-red-700">Tahsilat Bekleyenler</p>
-            <p className="text-xs text-gray-400 mt-0.5">
-              {seciliAy ? `${ayEtiketi(seciliAy)} ayında` : 'Seçili ayda'} taksidi/borcu olup eksik ya da hiç ödeme
-              yapmamış öğrenciler.
-            </p>
-          </div>
-          <div className="p-4 flex flex-col gap-3">
-            {tahsilatBekleyenler.length === 0 ? (
-              <p className="text-gray-400 text-sm text-center py-6">Bu ay için bekleyen tahsilat yok.</p>
-            ) : (
-              tahsilatBekleyenler.map((o) => (
-                <div key={o.ad} className="border border-gray-100 rounded-xl p-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-gray-800 font-medium">{o.ad}</span>
-                    <span className="text-red-600 font-semibold whitespace-nowrap">{paraFormat(o.kalanToplam)}</span>
-                  </div>
-                  <div className="mt-1.5 flex flex-col gap-0.5">
-                    {o.kalemler.map((k) => (
-                      <div key={k.kalem} className="flex items-baseline justify-between gap-3 text-xs text-gray-500">
-                        <span>{k.kalem}</span>
-                        <span className="whitespace-nowrap">{paraFormat(k.kalan)}</span>
+            {ogrenciGruplari.map((g, i) => (
+              <tr key={g.ad} className={i % 2 ? 'bg-gray-50' : ''}>
+                <td className="px-4 py-2 text-gray-800 align-top whitespace-nowrap">{g.ad}</td>
+                <td className="px-4 py-2 align-top">
+                  <div className="flex flex-col gap-1">
+                    {g.odemeler.map((o) => (
+                      <div key={o.id} className="flex items-baseline justify-between gap-4">
+                        <span className="text-gray-500 text-xs whitespace-nowrap">
+                          {tarihFormat(o.tarih)} · {o.kalem}
+                        </span>
+                        <span className="text-gray-700 font-medium whitespace-nowrap">{paraFormat(o.tutar)}</span>
                       </div>
                     ))}
                   </div>
+                </td>
+                <td className="px-4 py-2 text-right font-semibold text-navy align-top whitespace-nowrap">
+                  {paraFormat(g.toplam)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          {ogrenciGruplari.length > 0 && (
+            <tfoot>
+              <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
+                <td className="px-4 py-3 text-gray-800" colSpan={2}>
+                  Toplam
+                </td>
+                <td className="px-4 py-3 text-right text-green-700">
+                  {paraFormat(ogrenciGruplari.reduce((s, g) => s + g.toplam, 0))}
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+
+      {/* "Tahsilat Bekleyenler" — kullanıcı isteğiyle eklendi: o ay taksidi/
+          borcu olup bunu tam kapatmamış (hiç ödememiş ya da eksik ödemiş)
+          öğrencileri gösterir. Sayfa açılır açılmaz görünmüyor (ekrana
+          sığmıyordu) — yukarıdaki KPI kartına tıklanınca popup olarak açılır,
+          GelirRaporu.jsx'teki hücre-detay popup'uyla AYNI desen. */}
+      {bekleyenlerAcik && (
+        <div
+          className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+          onClick={() => setBekleyenlerAcik(false)}
+        >
+          <div
+            className="bg-gray-50 rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-navy text-white px-5 py-4 rounded-t-2xl flex items-center justify-between">
+              <div>
+                <p className="font-semibold">Tahsilat Bekleyenler</p>
+                <p className="text-xs text-white/70 capitalize">
+                  {seciliAy ? `${ayEtiketi(seciliAy)} ayında` : 'Seçili ayda'} taksidi/borcu olup eksik ya da hiç
+                  ödeme yapmamış öğrenciler
+                </p>
+              </div>
+              <button
+                onClick={() => setBekleyenlerAcik(false)}
+                className="text-white/80 hover:text-white text-2xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5">
+              {tahsilatBekleyenler.length === 0 ? (
+                <p className="text-gray-400 text-sm text-center py-4">Bu ay için bekleyen tahsilat yok.</p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {tahsilatBekleyenler.map((o) => (
+                    <div key={o.ad} className="bg-white border border-gray-100 rounded-xl p-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="text-gray-800 font-medium">{o.ad}</span>
+                        <span className="text-red-600 font-semibold whitespace-nowrap">{paraFormat(o.kalanToplam)}</span>
+                      </div>
+                      <div className="mt-1.5 flex flex-col gap-0.5">
+                        {o.kalemler.map((k) => (
+                          <div key={k.kalem} className="flex items-baseline justify-between gap-3 text-xs text-gray-500">
+                            <span>{k.kalem}</span>
+                            <span className="whitespace-nowrap">{paraFormat(k.kalan)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))
-            )}
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
