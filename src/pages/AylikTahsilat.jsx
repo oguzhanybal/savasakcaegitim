@@ -53,6 +53,7 @@ export default function AylikTahsilat() {
       satir.odemeler.push({
         id: o.id,
         ogrenciAdi: o.ogrenciler?.ad_soyad || 'Bilinmeyen öğrenci',
+        kalem: o.kalem || 'Belirtilmemiş',
         tutar,
       })
     }
@@ -69,23 +70,25 @@ export default function AylikTahsilat() {
 
   const seciliSatir = seciliAy ? aySatirlari.get(seciliAy) : null
 
-  // Aynı öğrenci bir ay içinde birden fazla ödeme yapmış olabilir (ör. taksit
-  // + kantin, ya da aynı kaleme iki ayrı tahsilat) — tabloda öğrenci başına
-  // TEK satır, o ayki ödemelerinin toplamı gösteriliyor; kaç ayrı ödeme
-  // olduğu da küçük bir sütun olarak ekleniyor.
-  const ogrenciBazinda = useMemo(() => {
+  // Aynı öğrenci bir ay içinde birden fazla ödeme yapmış olabilir (ör. hem
+  // Okul taksiti hem Kantin borcu) — kullanıcı isteğiyle bunlar "ödeme
+  // sayısı" diye tek satırda toplanmıyor, HER ödeme kendi KALEMİYLE (Okul,
+  // Kurs, Kantin, Bire Bir, vb.) ayrı bir satır olarak listeleniyor, böylece
+  // "kim neyi ödemiş" doğrudan görülebiliyor. Aynı öğrencinin satırları yan
+  // yana görünsün diye önce ada, sonra (aynı öğrenci içinde) tutara göre
+  // azalan sıralanıyor.
+  const odemeSatirlari = useMemo(() => {
     if (!seciliSatir) return []
-    const map = new Map()
-    for (const o of seciliSatir.odemeler) {
-      if (!map.has(o.ogrenciAdi)) map.set(o.ogrenciAdi, { toplam: 0, adet: 0 })
-      const kayit = map.get(o.ogrenciAdi)
-      kayit.toplam += o.tutar
-      kayit.adet += 1
-    }
-    return [...map.entries()]
-      .map(([ad, v]) => ({ ad, toplam: v.toplam, adet: v.adet }))
-      .sort((a, b) => b.toplam - a.toplam)
+    return [...seciliSatir.odemeler].sort((a, b) => {
+      const adFarki = a.ogrenciAdi.localeCompare(b.ogrenciAdi, 'tr')
+      return adFarki !== 0 ? adFarki : b.tutar - a.tutar
+    })
   }, [seciliSatir])
+
+  const seciliAyOgrenciSayisi = useMemo(
+    () => new Set(odemeSatirlari.map((o) => o.ogrenciAdi)).size,
+    [odemeSatirlari]
+  )
 
   if (loading) return <p className="text-gray-400">Yükleniyor...</p>
 
@@ -115,7 +118,7 @@ export default function AylikTahsilat() {
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
               <p className="text-sm text-gray-500 font-medium capitalize">{ayEtiketi(seciliAy)} Ödeyen Öğrenci</p>
-              <p className="text-2xl font-bold text-blue mt-1">{ogrenciBazinda.length}</p>
+              <p className="text-2xl font-bold text-blue mt-1">{seciliAyOgrenciSayisi}</p>
             </div>
           </>
         )}
@@ -141,33 +144,34 @@ export default function AylikTahsilat() {
           <thead>
             <tr className="bg-navy text-white text-left">
               <th className="sticky top-0 bg-navy px-4 py-3 font-semibold">Öğrenci</th>
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right">Ödeme Sayısı</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold">Kalem</th>
               <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right">Tutar</th>
             </tr>
           </thead>
           <tbody>
-            {ogrenciBazinda.length === 0 && (
+            {odemeSatirlari.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
                   Bu ayda ödeme kaydı yok.
                 </td>
               </tr>
             )}
-            {ogrenciBazinda.map((s, i) => (
-              <tr key={s.ad} className={i % 2 ? 'bg-gray-50' : ''}>
-                <td className="px-4 py-2 text-gray-800">{s.ad}</td>
-                <td className="px-4 py-2 text-right text-gray-500">{s.adet}</td>
-                <td className="px-4 py-2 text-right font-medium text-navy">{paraFormat(s.toplam)}</td>
+            {odemeSatirlari.map((o, i) => (
+              <tr key={o.id} className={i % 2 ? 'bg-gray-50' : ''}>
+                <td className="px-4 py-2 text-gray-800">{o.ogrenciAdi}</td>
+                <td className="px-4 py-2 text-gray-500">{o.kalem}</td>
+                <td className="px-4 py-2 text-right font-medium text-navy">{paraFormat(o.tutar)}</td>
               </tr>
             ))}
           </tbody>
-          {ogrenciBazinda.length > 0 && (
+          {odemeSatirlari.length > 0 && (
             <tfoot>
               <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
-                <td className="px-4 py-3 text-gray-800">Toplam</td>
-                <td className="px-4 py-3 text-right text-gray-600">{ogrenciBazinda.reduce((s, o) => s + o.adet, 0)}</td>
+                <td className="px-4 py-3 text-gray-800" colSpan={2}>
+                  Toplam
+                </td>
                 <td className="px-4 py-3 text-right text-green-700">
-                  {paraFormat(ogrenciBazinda.reduce((s, o) => s + o.toplam, 0))}
+                  {paraFormat(odemeSatirlari.reduce((s, o) => s + o.tutar, 0))}
                 </td>
               </tr>
             </tfoot>
