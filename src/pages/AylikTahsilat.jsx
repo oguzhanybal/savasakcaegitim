@@ -30,6 +30,10 @@ export default function AylikTahsilat() {
   const [odemeler, setOdemeler] = useState([])
   const [loading, setLoading] = useState(true)
   const [seciliAy, setSeciliAy] = useState(null)
+  // Öğrenci başına ödeme listesinin tarih sırası: 'eskidenYeniye' (uzaktan
+  // bugüne) veya 'yeniyeEskiye' (bugüne yakından uzağa) — kullanıcı isteğiyle
+  // tercih edilebilir yapıldı, bkz. aşağıdaki ogrenciGruplari useMemo'su.
+  const [siralamaYonu, setSiralamaYonu] = useState('eskidenYeniye')
 
   useEffect(() => {
     // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): bu sayfa TÜM
@@ -88,11 +92,12 @@ export default function AylikTahsilat() {
       grup.toplam += o.tutar
       grup.odemeler.push(o)
     }
+    const yon = siralamaYonu === 'eskidenYeniye' ? 1 : -1
     for (const grup of map.values()) {
-      grup.odemeler.sort((a, b) => new Date(a.tarih) - new Date(b.tarih))
+      grup.odemeler.sort((a, b) => yon * (new Date(a.tarih) - new Date(b.tarih)))
     }
     return [...map.values()].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'))
-  }, [seciliSatir])
+  }, [seciliSatir, siralamaYonu])
 
   if (loading) return <p className="text-gray-400">Yükleniyor...</p>
 
@@ -128,19 +133,45 @@ export default function AylikTahsilat() {
         )}
       </div>
 
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
-        <label className="text-sm font-medium text-gray-600 mr-3">Ay seçin:</label>
-        <select
-          value={seciliAy || ''}
-          onChange={(e) => setSeciliAy(e.target.value)}
-          className="border border-gray-200 rounded-lg px-3 py-2 text-sm"
-        >
-          {aylar.map((ay) => (
-            <option key={ay} value={ay}>
-              {ayEtiketi(ay)}
-            </option>
-          ))}
-        </select>
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6 flex flex-wrap items-center gap-x-8 gap-y-3">
+        <div>
+          <label className="text-sm font-medium text-gray-600 mr-3">Ay seçin:</label>
+          <select
+            value={seciliAy || ''}
+            onChange={(e) => setSeciliAy(e.target.value)}
+            className="border border-gray-200 rounded-lg px-3 py-2 text-sm"
+          >
+            {aylar.map((ay) => (
+              <option key={ay} value={ay}>
+                {ayEtiketi(ay)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-sm font-medium text-gray-600 mr-3">Ödeme sıralaması:</label>
+          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSiralamaYonu('eskidenYeniye')}
+              className={`px-3 py-2 text-sm font-medium ${
+                siralamaYonu === 'eskidenYeniye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              Uzaktan Bugüne
+            </button>
+            <button
+              type="button"
+              onClick={() => setSiralamaYonu('yeniyeEskiye')}
+              className={`px-3 py-2 text-sm font-medium border-l border-gray-200 ${
+                siralamaYonu === 'yeniyeEskiye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              Bugüne Yakından Uzağa
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
