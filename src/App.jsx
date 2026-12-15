@@ -24,6 +24,7 @@ import OgretmenEkstreSecici from './pages/OgretmenEkstreSecici'
 import GenelBireBirEkstre from './pages/GenelBireBirEkstre'
 import TopluEkstre from './pages/TopluEkstre'
 import GelirRaporu from './pages/GelirRaporu'
+import AylikTahsilat from './pages/AylikTahsilat'
 import Giderler from './pages/Giderler'
 import Hatirlatmalar from './pages/Hatirlatmalar'
 import AylikOzet from './pages/AylikOzet'
@@ -386,6 +387,14 @@ function AnaUygulama() {
             element={
               <Korumali izinliRoller={['yonetici']}>
                 <GelirRaporu />
+              </Korumali>
+            }
+          />
+          <Route
+            path="aylik-tahsilat"
+            element={
+              <Korumali izinliRoller={['yonetici']}>
+                <AylikTahsilat />
               </Korumali>
             }
           />
