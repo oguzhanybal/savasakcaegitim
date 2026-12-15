@@ -30,9 +30,10 @@ export default function AylikTahsilat() {
   const [odemeler, setOdemeler] = useState([])
   const [loading, setLoading] = useState(true)
   const [seciliAy, setSeciliAy] = useState(null)
-  // Öğrenci başına ödeme listesinin tarih sırası: 'eskidenYeniye' (uzaktan
-  // bugüne) veya 'yeniyeEskiye' (bugüne yakından uzağa) — kullanıcı isteğiyle
-  // tercih edilebilir yapıldı, bkz. aşağıdaki ogrenciGruplari useMemo'su.
+  // Tarih sıralama yönü: 'eskidenYeniye' veya 'yeniyeEskiye' — hem öğrenci
+  // satırlarının genel sırasını hem de her satırın içindeki ödemelerin
+  // sırasını belirler, kullanıcı isteğiyle tercih edilebilir yapıldı
+  // (bkz. aşağıdaki ogrenciGruplari useMemo'su).
   const [siralamaYonu, setSiralamaYonu] = useState('eskidenYeniye')
 
   useEffect(() => {
@@ -96,7 +97,15 @@ export default function AylikTahsilat() {
     for (const grup of map.values()) {
       grup.odemeler.sort((a, b) => yon * (new Date(a.tarih) - new Date(b.tarih)))
     }
-    return [...map.values()].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'))
+    // Öğrenci SATIRLARININ kendisi de seçilen tarih sıralamasına göre dizilir
+    // (yoksa sadece bir satırın İÇİNDEKİ ödemeler sıra değiştirir, tablo genel
+    // görünümü aynı kalır ve kullanıcı bir değişiklik fark etmez) — her
+    // öğrencinin, kendi içinde az önce sıralanmış ilk ödemesinin tarihi esas
+    // alınır; aynı tarihe denk gelirse isme göre alfabetik sıralanır.
+    return [...map.values()].sort((a, b) => {
+      const fark = yon * (new Date(a.odemeler[0].tarih) - new Date(b.odemeler[0].tarih))
+      return fark !== 0 ? fark : a.ad.localeCompare(b.ad, 'tr')
+    })
   }, [seciliSatir, siralamaYonu])
 
   if (loading) return <p className="text-gray-400">Yükleniyor...</p>
@@ -159,7 +168,7 @@ export default function AylikTahsilat() {
                 siralamaYonu === 'eskidenYeniye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
               }`}
             >
-              Uzaktan Bugüne
+              Eskiden Yeniye
             </button>
             <button
               type="button"
@@ -168,7 +177,7 @@ export default function AylikTahsilat() {
                 siralamaYonu === 'yeniyeEskiye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
               }`}
             >
-              Bugüne Yakından Uzağa
+              Yeniden Eskiye
             </button>
           </div>
         </div>
