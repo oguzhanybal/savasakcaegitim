@@ -33,8 +33,8 @@ export default function AylikTahsilat() {
   // Tarih sıralama yönü: 'eskidenYeniye' veya 'yeniyeEskiye' — hem öğrenci
   // satırlarının genel sırasını hem de her satırın içindeki ödemelerin
   // sırasını belirler, kullanıcı isteğiyle tercih edilebilir yapıldı
-  // (bkz. aşağıdaki ogrenciGruplari useMemo'su).
-  const [siralamaYonu, setSiralamaYonu] = useState('eskidenYeniye')
+  // (bkz. aşağıdaki ogrenciGruplari useMemo'su). Varsayılan: yeniyeEskiye.
+  const [siralamaYonu, setSiralamaYonu] = useState('yeniyeEskiye')
 
   useEffect(() => {
     // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): bu sayfa TÜM
@@ -163,21 +163,21 @@ export default function AylikTahsilat() {
           <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
             <button
               type="button"
-              onClick={() => setSiralamaYonu('eskidenYeniye')}
-              className={`px-3 py-2 text-sm font-medium ${
-                siralamaYonu === 'eskidenYeniye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              Eskiden Yeniye
-            </button>
-            <button
-              type="button"
               onClick={() => setSiralamaYonu('yeniyeEskiye')}
-              className={`px-3 py-2 text-sm font-medium border-l border-gray-200 ${
+              className={`px-3 py-2 text-sm font-medium ${
                 siralamaYonu === 'yeniyeEskiye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
               }`}
             >
               Yeniden Eskiye
+            </button>
+            <button
+              type="button"
+              onClick={() => setSiralamaYonu('eskidenYeniye')}
+              className={`px-3 py-2 text-sm font-medium border-l border-gray-200 ${
+                siralamaYonu === 'eskidenYeniye' ? 'bg-navy text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              Eskiden Yeniye
             </button>
           </div>
         </div>
