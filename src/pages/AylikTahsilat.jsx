@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, tumSatirlariGetir } from '../lib/supabase'
-import { paraFormat } from '../lib/ekstreHesap'
+import {
+  paraFormat,
+  taksitPlaniOlustur,
+  bireBirBorclariOlustur,
+  kantinBorclariOlustur,
+  odemeToplamKalem,
+} from '../lib/ekstreHesap'
+
+// Taksitsiz, "kümülatif bakiye" mantığıyla işleyen kalemler — GelirRaporu.jsx
+// ve Muhasebe/Ekstre tarafındaki AYLIK_KALEM_FIFO_KAPSAMI ile BİREBİR aynı liste.
+const AYLIK_KALEM_FIFO_KAPSAMI = new Set(['Bire Bir', 'Yemek', 'Kantin'])
 
 // Ayı "YYYY-MM" olarak YEREL saate göre üretir (toISOString KULLANILMIYOR —
 // Türkiye UTC+3 gece yarısına yakın saatlerde bir gün geriye kayabiliyor,
@@ -30,6 +40,16 @@ export default function AylikTahsilat() {
   const [odemeler, setOdemeler] = useState([])
   const [loading, setLoading] = useState(true)
   const [seciliAy, setSeciliAy] = useState(null)
+  // Aşağıdaki beşi, "o ay taksiti/borcu olup ödemeyenler" panelini
+  // hesaplamak için gerekiyor — GelirRaporu.jsx'teki "Beklenen" hesabıyla
+  // AYNI veri kaynakları ve AYNI kümülatif/FIFO mantık kullanılıyor (bkz.
+  // aşağıdaki borcDetayMap useMemo'su).
+  const [sozlesmeler, setSozlesmeler] = useState([])
+  const [aylikBorclarHam, setAylikBorclarHam] = useState([])
+  const [bireBirAtamalari, setBireBirAtamalari] = useState([])
+  const [bireBirYoklama, setBireBirYoklama] = useState([])
+  const [kantinAlislari, setKantinAlislari] = useState([])
+  const [ogrenciler, setOgrenciler] = useState([])
   // Tarih sıralama yönü: 'eskidenYeniye' veya 'yeniyeEskiye' — hem öğrenci
   // satırlarının genel sırasını hem de her satırın içindeki ödemelerin
   // sırasını belirler, kullanıcı isteğiyle tercih edilebilir yapıldı
@@ -41,16 +61,32 @@ export default function AylikTahsilat() {
     // ZAMANLARI ay ay listelediği için odemeler tablosunun TAMAMI gerekiyor —
     // filtresiz/sayfalamasız bir sorgu 1000 satırı geçince sessizce kesilip
     // en eski ayların kaybolmasına yol açabiliyordu (bkz. GelirRaporu.jsx'teki
-    // aynı uyarı).
-    tumSatirlariGetir(() =>
-      supabase.from('odemeler').select('*, ogrenciler(ad_soyad)').order('tarih', { ascending: false })
-    ).then(({ data }) => {
-      setOdemeler(data || [])
+    // aynı uyarı). Aynı sebeple borç kaynağı tablolar da TAMAMEN çekiliyor.
+    Promise.all([
+      tumSatirlariGetir(() =>
+        supabase.from('odemeler').select('*, ogrenciler(ad_soyad)').order('tarih', { ascending: false })
+      ),
+      tumSatirlariGetir(() => supabase.from('sozlesmeler').select('*')),
+      tumSatirlariGetir(() => supabase.from('aylik_borclar').select('*')),
+      tumSatirlariGetir(() => supabase.from('bire_bir_atamalari').select('*')),
+      tumSatirlariGetir(() => supabase.from('bire_bir_yoklama').select('*')),
+      tumSatirlariGetir(() => supabase.from('kantin_alislar').select('*')),
+      tumSatirlariGetir(() => supabase.from('ogrenciler').select('id, ad_soyad')),
+    ]).then(([o, s, ab, bba, bby, ka, og]) => {
+      setOdemeler(o.data || [])
+      setSozlesmeler(s.data || [])
+      setAylikBorclarHam(ab.data || [])
+      setBireBirAtamalari(bba.data || [])
+      setBireBirYoklama(bby.data || [])
+      setKantinAlislari(ka.data || [])
+      setOgrenciler(og.data || [])
       setLoading(false)
     })
   }, [])
 
-  const { aylar, aySatirlari, genelToplam } = useMemo(() => {
+  const ogrenciAdMap = useMemo(() => new Map(ogrenciler.map((o) => [o.id, o.ad_soyad])), [ogrenciler])
+
+  const { aySatirlari, genelToplam } = useMemo(() => {
     const map = new Map() // "YYYY-MM" -> { toplam, odemeler: [...] }
     for (const o of odemeler) {
       if (!o.tarih) continue
@@ -67,10 +103,77 @@ export default function AylikTahsilat() {
         tutar,
       })
     }
-    const aylar = [...map.keys()].sort((a, b) => (a < b ? 1 : -1))
     const genelToplam = odemeler.reduce((s, o) => s + (Number(o.tutar) || 0), 0)
-    return { aylar, aySatirlari: map, genelToplam }
+    return { aySatirlari: map, genelToplam }
   }, [odemeler])
+
+  // "Tahsilat Bekleyenler" paneli için: GelirRaporu.jsx'teki "Beklenen"
+  // hesabıyla BİREBİR AYNI mantık (kümülatif/FIFO), ama kalem bazında değil,
+  // doğrudan öğrenci bazında — "ay" -> Map(ogrenciId -> Map(kalem -> {beklenen,
+  // alinan})). Taksitli kalemler (Okul/Kurs/Kitap/Deneme Kulübü) için her
+  // taksitin kendi vade ayı, taksitsiz/FIFO kalemler (Bire Bir/Yemek/Kantin)
+  // için borcun ait olduğu dönem esas alınır — ödemenin YATTIĞI tarih değil.
+  const borcDetayMap = useMemo(() => {
+    const map = new Map()
+    function ekle(ay, ogrenciId, kalem, beklenen, alinan) {
+      if (!ay || !ogrenciId) return
+      if (!map.has(ay)) map.set(ay, new Map())
+      const ogrMap = map.get(ay)
+      if (!ogrMap.has(ogrenciId)) ogrMap.set(ogrenciId, new Map())
+      const kalemMap = ogrMap.get(ogrenciId)
+      if (!kalemMap.has(kalem)) kalemMap.set(kalem, { beklenen: 0, alinan: 0 })
+      const kayit = kalemMap.get(kalem)
+      kayit.beklenen += beklenen || 0
+      kayit.alinan += alinan || 0
+    }
+
+    // ---- 1) Taksitli kalemler (sözleşmeler) ----
+    for (const s of sozlesmeler) {
+      if (!s.kalem) continue
+      const kendiOdemeleri = odemeler.filter((o) => o.ogrenci_id === s.ogrenci_id && o.kalem && o.kalem.startsWith(s.kalem))
+      const taksitler = taksitPlaniOlustur(s, kendiOdemeleri)
+      for (const t of taksitler) {
+        ekle(ayAnahtari(t.vade), s.ogrenci_id, s.kalem, t.tutar, t.odenenTutar)
+      }
+    }
+
+    // ---- 2) Taksitsiz, kümülatif bakiye kalemleri (Bire Bir / Yemek / Kantin) ----
+    const bireBirBorclar = bireBirBorclariOlustur(bireBirAtamalari, bireBirYoklama)
+    const kantinBorclar = kantinBorclariOlustur(kantinAlislari)
+    const aylikKalemBorclari = [...aylikBorclarHam, ...bireBirBorclar, ...kantinBorclar].filter(
+      (b) => b.donem && b.ogrenci_id && AYLIK_KALEM_FIFO_KAPSAMI.has(b.kalem)
+    )
+    const gruplar = new Map() // "ogrenciId||kalem" -> [borç satırları]
+    for (const b of aylikKalemBorclari) {
+      const anahtar = `${b.ogrenci_id}||${b.kalem}`
+      if (!gruplar.has(anahtar)) gruplar.set(anahtar, [])
+      gruplar.get(anahtar).push(b)
+    }
+    for (const [anahtar, borclar] of gruplar) {
+      const [ogrenciId, kalem] = anahtar.split('||')
+      const kendiOdemeleri = odemeler.filter((o) => o.ogrenci_id === ogrenciId && o.kalem && o.kalem.startsWith(kalem))
+      const odenenToplam = odemeToplamKalem(kendiOdemeleri, kalem, { yil: 9999, ay: 12 })
+      const siraliBorclar = [...borclar].sort((a, b) => (a.donem < b.donem ? -1 : a.donem > b.donem ? 1 : 0))
+      let kalanButce = odenenToplam
+      for (const b of siraliBorclar) {
+        const tutar = Number(b.tutar) || 0
+        const odenen = Math.min(Math.max(kalanButce, 0), tutar)
+        kalanButce -= odenen
+        ekle(ayAnahtari(b.donem), ogrenciId, kalem, tutar, odenen)
+      }
+    }
+
+    return map
+  }, [sozlesmeler, aylikBorclarHam, bireBirAtamalari, bireBirYoklama, kantinAlislari, odemeler])
+
+  // "Ay seçin" listesi: sadece ödeme kaydı olan aylar değil, o ay taksiti/borcu
+  // vadesi gelmiş ama HİÇ ödeme yapılmamış aylar da listede olsun diye, iki
+  // kaynağın ay anahtarları birleştiriliyor (bkz. GelirRaporu.jsx'teki aynı
+  // "tumAylar" yaklaşımı).
+  const aylar = useMemo(() => {
+    const tumAylar = new Set([...aySatirlari.keys(), ...borcDetayMap.keys()])
+    return [...tumAylar].sort((a, b) => (a < b ? 1 : -1))
+  }, [aySatirlari, borcDetayMap])
 
   // Veri geldikten sonra, henüz bir ay seçilmediyse en güncel ayı varsayılan
   // seç (aylar en yeniden en eskiye sıralı, bkz. yukarıdaki useMemo).
@@ -79,6 +182,36 @@ export default function AylikTahsilat() {
   }, [aylar, seciliAy])
 
   const seciliSatir = seciliAy ? aySatirlari.get(seciliAy) : null
+
+  // Seçili ayda taksidi/borcu olup bunu TAM kapatmamış (hiç ödememiş ya da
+  // eksik ödemiş) öğrenciler — "Tahsilat Bekleyenler" paneli. En çok borcu
+  // olan en üstte.
+  const tahsilatBekleyenler = useMemo(() => {
+    if (!seciliAy) return []
+    const ogrMap = borcDetayMap.get(seciliAy)
+    if (!ogrMap) return []
+    const sonuc = []
+    for (const [ogrenciId, kalemMap] of ogrMap) {
+      let beklenen = 0
+      let alinan = 0
+      const kalemler = []
+      for (const [kalem, kayit] of kalemMap) {
+        beklenen += kayit.beklenen
+        alinan += kayit.alinan
+        const kalan = kayit.beklenen - kayit.alinan
+        if (kalan > 0.01) kalemler.push({ kalem, kalan })
+      }
+      const kalanToplam = beklenen - alinan
+      if (kalanToplam > 0.01) {
+        sonuc.push({
+          ad: ogrenciAdMap.get(ogrenciId) || 'Bilinmeyen öğrenci',
+          kalemler: kalemler.sort((a, b) => b.kalan - a.kalan),
+          kalanToplam,
+        })
+      }
+    }
+    return sonuc.sort((a, b) => b.kalanToplam - a.kalanToplam || a.ad.localeCompare(b.ad, 'tr'))
+  }, [seciliAy, borcDetayMap, ogrenciAdMap])
 
   // Aynı öğrenci bir ay içinde birden fazla ödeme yapmış olabilir (ör. hem
   // Okul taksiti hem Kantin borcu) — kullanıcı isteğiyle aynı isim alt alta
@@ -140,6 +273,12 @@ export default function AylikTahsilat() {
             </div>
           </>
         )}
+        {seciliAy && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <p className="text-sm text-gray-500 font-medium capitalize">{ayEtiketi(seciliAy)} Tahsilat Bekleyen</p>
+            <p className="text-2xl font-bold text-red-600 mt-1">{tahsilatBekleyenler.length}</p>
+          </div>
+        )}
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6 flex flex-wrap items-center gap-x-8 gap-y-3">
@@ -183,57 +322,94 @@ export default function AylikTahsilat() {
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-navy text-white text-left">
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Öğrenci</th>
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Ödemeler (Tarih · Kalem)</th>
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right align-bottom">Toplam</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ogrenciGruplari.length === 0 && (
-              <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
-                  Bu ayda ödeme kaydı yok.
-                </td>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+        <div className="xl:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-navy text-white text-left">
+                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Öğrenci</th>
+                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Ödemeler (Tarih · Kalem)</th>
+                <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right align-bottom">Toplam</th>
               </tr>
+            </thead>
+            <tbody>
+              {ogrenciGruplari.length === 0 && (
+                <tr>
+                  <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
+                    Bu ayda ödeme kaydı yok.
+                  </td>
+                </tr>
+              )}
+              {ogrenciGruplari.map((g, i) => (
+                <tr key={g.ad} className={i % 2 ? 'bg-gray-50' : ''}>
+                  <td className="px-4 py-2 text-gray-800 align-top whitespace-nowrap">{g.ad}</td>
+                  <td className="px-4 py-2 align-top">
+                    <div className="flex flex-col gap-1">
+                      {g.odemeler.map((o) => (
+                        <div key={o.id} className="flex items-baseline justify-between gap-4">
+                          <span className="text-gray-500 text-xs whitespace-nowrap">
+                            {tarihFormat(o.tarih)} · {o.kalem}
+                          </span>
+                          <span className="text-gray-700 font-medium whitespace-nowrap">{paraFormat(o.tutar)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2 text-right font-semibold text-navy align-top whitespace-nowrap">
+                    {paraFormat(g.toplam)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            {ogrenciGruplari.length > 0 && (
+              <tfoot>
+                <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
+                  <td className="px-4 py-3 text-gray-800" colSpan={2}>
+                    Toplam
+                  </td>
+                  <td className="px-4 py-3 text-right text-green-700">
+                    {paraFormat(ogrenciGruplari.reduce((s, g) => s + g.toplam, 0))}
+                  </td>
+                </tr>
+              </tfoot>
             )}
-            {ogrenciGruplari.map((g, i) => (
-              <tr key={g.ad} className={i % 2 ? 'bg-gray-50' : ''}>
-                <td className="px-4 py-2 text-gray-800 align-top whitespace-nowrap">{g.ad}</td>
-                <td className="px-4 py-2 align-top">
-                  <div className="flex flex-col gap-1">
-                    {g.odemeler.map((o) => (
-                      <div key={o.id} className="flex items-baseline justify-between gap-4">
-                        <span className="text-gray-500 text-xs whitespace-nowrap">
-                          {tarihFormat(o.tarih)} · {o.kalem}
-                        </span>
-                        <span className="text-gray-700 font-medium whitespace-nowrap">{paraFormat(o.tutar)}</span>
+          </table>
+        </div>
+
+        {/* "Tahsilat Bekleyenler" — kullanıcı isteğiyle eklendi: o ay taksidi/
+            borcu olup bunu tam kapatmamış (hiç ödememiş ya da eksik ödemiş)
+            öğrencileri, ana tablonun YANINDA ayrı bir panelde gösterir. */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-auto max-h-[70vh]">
+          <div className="sticky top-0 bg-white border-b border-gray-100 px-4 py-3">
+            <p className="font-semibold text-red-700">Tahsilat Bekleyenler</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              {seciliAy ? `${ayEtiketi(seciliAy)} ayında` : 'Seçili ayda'} taksidi/borcu olup eksik ya da hiç ödeme
+              yapmamış öğrenciler.
+            </p>
+          </div>
+          <div className="p-4 flex flex-col gap-3">
+            {tahsilatBekleyenler.length === 0 ? (
+              <p className="text-gray-400 text-sm text-center py-6">Bu ay için bekleyen tahsilat yok.</p>
+            ) : (
+              tahsilatBekleyenler.map((o) => (
+                <div key={o.ad} className="border border-gray-100 rounded-xl p-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-gray-800 font-medium">{o.ad}</span>
+                    <span className="text-red-600 font-semibold whitespace-nowrap">{paraFormat(o.kalanToplam)}</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-col gap-0.5">
+                    {o.kalemler.map((k) => (
+                      <div key={k.kalem} className="flex items-baseline justify-between gap-3 text-xs text-gray-500">
+                        <span>{k.kalem}</span>
+                        <span className="whitespace-nowrap">{paraFormat(k.kalan)}</span>
                       </div>
                     ))}
                   </div>
-                </td>
-                <td className="px-4 py-2 text-right font-semibold text-navy align-top whitespace-nowrap">
-                  {paraFormat(g.toplam)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          {ogrenciGruplari.length > 0 && (
-            <tfoot>
-              <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
-                <td className="px-4 py-3 text-gray-800" colSpan={2}>
-                  Toplam
-                </td>
-                <td className="px-4 py-3 text-right text-green-700">
-                  {paraFormat(ogrenciGruplari.reduce((s, g) => s + g.toplam, 0))}
-                </td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
     </div>
   )
