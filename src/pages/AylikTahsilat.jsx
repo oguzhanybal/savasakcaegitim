@@ -14,6 +14,10 @@ function ayEtiketi(ay) {
   return new Date(ay + '-01T12:00:00').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })
 }
 
+function tarihFormat(tarihStr) {
+  return new Date(tarihStr).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
 // "Ay ay, kim ne kadar ödemiş, o ay toplam ne kadar tahsil edilmiş" sorusuna
 // doğrudan cevap veren, HAM odemeler kaydı üzerinden basit bir liste.
 // GelirRaporu.jsx'ten FARKI: GelirRaporu taksit/aylık-kalem borcunun hangi
@@ -54,6 +58,7 @@ export default function AylikTahsilat() {
         id: o.id,
         ogrenciAdi: o.ogrenciler?.ad_soyad || 'Bilinmeyen öğrenci',
         kalem: o.kalem || 'Belirtilmemiş',
+        tarih: o.tarih,
         tutar,
       })
     }
@@ -71,24 +76,23 @@ export default function AylikTahsilat() {
   const seciliSatir = seciliAy ? aySatirlari.get(seciliAy) : null
 
   // Aynı öğrenci bir ay içinde birden fazla ödeme yapmış olabilir (ör. hem
-  // Okul taksiti hem Kantin borcu) — kullanıcı isteğiyle bunlar "ödeme
-  // sayısı" diye tek satırda toplanmıyor, HER ödeme kendi KALEMİYLE (Okul,
-  // Kurs, Kantin, Bire Bir, vb.) ayrı bir satır olarak listeleniyor, böylece
-  // "kim neyi ödemiş" doğrudan görülebiliyor. Aynı öğrencinin satırları yan
-  // yana görünsün diye önce ada, sonra (aynı öğrenci içinde) tutara göre
-  // azalan sıralanıyor.
-  const odemeSatirlari = useMemo(() => {
+  // Okul taksiti hem Kantin borcu) — kullanıcı isteğiyle aynı isim alt alta
+  // TEKRARLANMIYOR: öğrenci başına TEK satır, o öğrencinin o ayki ödemeleri
+  // (tarih + kalem + tutar) o satırın içinde, TARİH SIRASINA göre listeleniyor.
+  const ogrenciGruplari = useMemo(() => {
     if (!seciliSatir) return []
-    return [...seciliSatir.odemeler].sort((a, b) => {
-      const adFarki = a.ogrenciAdi.localeCompare(b.ogrenciAdi, 'tr')
-      return adFarki !== 0 ? adFarki : b.tutar - a.tutar
-    })
+    const map = new Map()
+    for (const o of seciliSatir.odemeler) {
+      if (!map.has(o.ogrenciAdi)) map.set(o.ogrenciAdi, { ad: o.ogrenciAdi, toplam: 0, odemeler: [] })
+      const grup = map.get(o.ogrenciAdi)
+      grup.toplam += o.tutar
+      grup.odemeler.push(o)
+    }
+    for (const grup of map.values()) {
+      grup.odemeler.sort((a, b) => new Date(a.tarih) - new Date(b.tarih))
+    }
+    return [...map.values()].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'))
   }, [seciliSatir])
-
-  const seciliAyOgrenciSayisi = useMemo(
-    () => new Set(odemeSatirlari.map((o) => o.ogrenciAdi)).size,
-    [odemeSatirlari]
-  )
 
   if (loading) return <p className="text-gray-400">Yükleniyor...</p>
 
@@ -118,7 +122,7 @@ export default function AylikTahsilat() {
             </div>
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
               <p className="text-sm text-gray-500 font-medium capitalize">{ayEtiketi(seciliAy)} Ödeyen Öğrenci</p>
-              <p className="text-2xl font-bold text-blue mt-1">{seciliAyOgrenciSayisi}</p>
+              <p className="text-2xl font-bold text-blue mt-1">{ogrenciGruplari.length}</p>
             </div>
           </>
         )}
@@ -143,35 +147,48 @@ export default function AylikTahsilat() {
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-navy text-white text-left">
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold">Öğrenci</th>
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold">Kalem</th>
-              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right">Tutar</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Öğrenci</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold align-bottom">Ödemeler (Tarih · Kalem)</th>
+              <th className="sticky top-0 bg-navy px-4 py-3 font-semibold text-right align-bottom">Toplam</th>
             </tr>
           </thead>
           <tbody>
-            {odemeSatirlari.length === 0 && (
+            {ogrenciGruplari.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
                   Bu ayda ödeme kaydı yok.
                 </td>
               </tr>
             )}
-            {odemeSatirlari.map((o, i) => (
-              <tr key={o.id} className={i % 2 ? 'bg-gray-50' : ''}>
-                <td className="px-4 py-2 text-gray-800">{o.ogrenciAdi}</td>
-                <td className="px-4 py-2 text-gray-500">{o.kalem}</td>
-                <td className="px-4 py-2 text-right font-medium text-navy">{paraFormat(o.tutar)}</td>
+            {ogrenciGruplari.map((g, i) => (
+              <tr key={g.ad} className={i % 2 ? 'bg-gray-50' : ''}>
+                <td className="px-4 py-2 text-gray-800 align-top whitespace-nowrap">{g.ad}</td>
+                <td className="px-4 py-2 align-top">
+                  <div className="flex flex-col gap-1">
+                    {g.odemeler.map((o) => (
+                      <div key={o.id} className="flex items-baseline justify-between gap-4">
+                        <span className="text-gray-500 text-xs whitespace-nowrap">
+                          {tarihFormat(o.tarih)} · {o.kalem}
+                        </span>
+                        <span className="text-gray-700 font-medium whitespace-nowrap">{paraFormat(o.tutar)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </td>
+                <td className="px-4 py-2 text-right font-semibold text-navy align-top whitespace-nowrap">
+                  {paraFormat(g.toplam)}
+                </td>
               </tr>
             ))}
           </tbody>
-          {odemeSatirlari.length > 0 && (
+          {ogrenciGruplari.length > 0 && (
             <tfoot>
               <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
                 <td className="px-4 py-3 text-gray-800" colSpan={2}>
                   Toplam
                 </td>
                 <td className="px-4 py-3 text-right text-green-700">
-                  {paraFormat(odemeSatirlari.reduce((s, o) => s + o.tutar, 0))}
+                  {paraFormat(ogrenciGruplari.reduce((s, g) => s + g.toplam, 0))}
                 </td>
               </tr>
             </tfoot>
