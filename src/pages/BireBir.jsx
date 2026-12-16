@@ -246,6 +246,10 @@ function BireBirDersEkleForm({
   yoklamalar,
   sinifOgrencileri,
   taslaklar = [],
+  // Bire Bir Ücret Geçmişi (bkz. UcretGecmisiYoneticisi) — bu öğrenci-öğretmen
+  // ikilisi için, derse denk gelen tarihte geçerli bir ücret aralığı tanımlıysa
+  // fiyatiOner() önce buradan önerir (kullanıcı isteğiyle eklendi).
+  ucretGecmisi = [],
   onEklendi,
   doldurBilgisi,
   // Müsaitlik tablosundaki tarih ok/kutusu her değiştiğinde güncellenen değer
@@ -377,6 +381,22 @@ function BireBirDersEkleForm({
   // için bu ikinci kontrol olmazsa fiyat hiç önerilmiyordu.
   function fiyatiOner(ogrenciIdParam, ogretmenIdParam) {
     if (!ogrenciIdParam || !ogretmenIdParam) return
+    // ÖNCE Ücret Geçmişi'ne bakılır — bu öğrenci-öğretmen ikilisi için, formdaki
+    // "Tarih" alanına denk gelen (başlangıç-bitiş aralığına giren) tanımlı bir
+    // ücret aralığı varsa en otoriter kaynak odur (kullanıcı isteğiyle eklendi,
+    // bkz. UcretGecmisiYoneticisi). Haftalık atama veya geçmiş tek seferlik ders
+    // kontrollerinden ÖNCE çalışır.
+    const gecmisEslesen = ucretGecmisi.find(
+      (u) =>
+        u.ogrenci_id === ogrenciIdParam &&
+        u.ogretmen_profile_id === ogretmenIdParam &&
+        u.baslangic_tarihi <= tarih &&
+        (!u.bitis_tarihi || u.bitis_tarihi >= tarih)
+    )
+    if (gecmisEslesen) {
+      setDersUcreti(String(gecmisEslesen.ucret))
+      return
+    }
     const atamaEslesen = atamalar.find(
       (a) => a.ogrenci_id === ogrenciIdParam && a.ogretmen_profile_id === ogretmenIdParam
     )
@@ -1493,6 +1513,232 @@ function OgrenciOgretmenEkstreSecici({ ogrenciler }) {
   )
 }
 
+// ============================================================================
+// Bire Bir Ücret Geçmişi — bir öğrenci-öğretmen ikilisi için zaman içinde
+// değişen ders ücretlerini "şu tarihten şu tarihe kadar şu kadardı" şeklinde
+// kayıt altına almayı sağlar (kullanıcı isteğiyle eklendi). Yeni bir aralık
+// eklendiğinde:
+//   1) bire_bir_ucret_gecmisi tablosuna yeni satır eklenir,
+//   2) o aralığa denk gelen, ZATEN kaydedilmiş ders/yoklama satırlarının
+//      ücreti de otomatik güncellenir (geriye dönük düzeltme),
+//   3) bundan sonra bu ikili için yeni bir ders eklenirken (yukarıdaki
+//      BireBirDersEkleForm → fiyatiOner), ücret bu aralıktan otomatik önerilir.
+// ============================================================================
+function UcretGecmisiYoneticisi({ ogrenciler, ogretmenler, ucretGecmisi, onDegisti }) {
+  const [ogrenciId, setOgrenciId] = useState('')
+  const [ogretmenId, setOgretmenId] = useState('')
+  const [baslangic, setBaslangic] = useState(() => yerelBugunTarihi())
+  const [bitis, setBitis] = useState('')
+  const [ucret, setUcret] = useState('')
+  const [gonderiliyor, setGonderiliyor] = useState(false)
+  const [hata, setHata] = useState('')
+  const [basari, setBasari] = useState('')
+
+  const seciliGecmis = useMemo(() => {
+    if (!ogrenciId || !ogretmenId) return []
+    return ucretGecmisi
+      .filter((u) => u.ogrenci_id === ogrenciId && u.ogretmen_profile_id === ogretmenId)
+      .sort((a, b) => (a.baslangic_tarihi < b.baslangic_tarihi ? 1 : -1))
+  }, [ucretGecmisi, ogrenciId, ogretmenId])
+
+  async function ekle(e) {
+    e.preventDefault()
+    setHata('')
+    setBasari('')
+    if (!ogrenciId || !ogretmenId) {
+      setHata('Öğrenci ve öğretmen seçin.')
+      return
+    }
+    if (!baslangic) {
+      setHata('Başlangıç tarihi girin.')
+      return
+    }
+    if (!ucret || Number(ucret) <= 0) {
+      setHata('Geçerli bir ücret girin.')
+      return
+    }
+    if (bitis && bitis < baslangic) {
+      setHata('Bitiş tarihi, başlangıç tarihinden önce olamaz.')
+      return
+    }
+
+    setGonderiliyor(true)
+    const { error } = await supabase.from('bire_bir_ucret_gecmisi').insert({
+      ogrenci_id: ogrenciId,
+      ogretmen_profile_id: ogretmenId,
+      ucret: Number(ucret),
+      baslangic_tarihi: baslangic,
+      bitis_tarihi: bitis || null,
+    })
+    if (error) {
+      setGonderiliyor(false)
+      setHata('Hata: ' + error.message)
+      return
+    }
+
+    // Geriye dönük düzeltme — bu aralığa denk gelen, zaten kaydedilmiş "ders"
+    // türündeki yoklama satırlarının ücreti de yeni değere güncellenir.
+    // "soru_cozumu" türü seanslar kasıtlı olarak dışarıda bırakılıyor (onlar
+    // zaten ücretlendirilmiyor, bkz. ekstreHesap.js → bireBirBorclariOlustur).
+    let guncellemeSorgusu = supabase
+      .from('bire_bir_yoklama')
+      .update({ tutar: Number(ucret) })
+      .eq('ogrenci_id', ogrenciId)
+      .eq('ogretmen_profile_id', ogretmenId)
+      .eq('tur', 'ders')
+      .gte('tarih', baslangic)
+    if (bitis) guncellemeSorgusu = guncellemeSorgusu.lte('tarih', bitis)
+    const { data: guncellenenler, error: guncHata } = await guncellemeSorgusu.select('id')
+
+    setGonderiliyor(false)
+    if (guncHata) {
+      setHata('Ücret aralığı kaydedildi ama geçmiş dersler güncellenirken hata oldu: ' + guncHata.message)
+    } else {
+      const adet = guncellenenler?.length || 0
+      setBasari(
+        `✓ Ücret aralığı kaydedildi.${
+          adet > 0
+            ? ` Bu aralığa denk gelen ${adet} ders kaydının ücreti de ${paraFormat(Number(ucret))} olarak güncellendi.`
+            : ''
+        }`
+      )
+    }
+    setUcret('')
+    setBitis('')
+    onDegisti()
+  }
+
+  async function sil(id) {
+    if (
+      !confirm(
+        'Bu ücret aralığını silmek istediğinize emin misiniz? (Daha önce bu aralıkla güncellenmiş ders kayıtları etkilenmez, sadece ileride önerilmesi durur.)'
+      )
+    )
+      return
+    const { error } = await supabase.from('bire_bir_ucret_gecmisi').delete().eq('id', id)
+    if (error) alert('Hata: ' + error.message)
+    else onDegisti()
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
+      <p className="font-semibold text-gray-700 mb-1">Bire Bir Ücret Geçmişi</p>
+      <p className="text-xs text-gray-400 mb-3">
+        Bir öğrenci-öğretmen ikilisi için "bu tarihten bu tarihe kadar ücret şu kadardı" şeklinde ücret
+        aralıkları tanımlayın. Yeni bir aralık eklediğinizde, o tarihler arasında zaten kaydedilmiş ders
+        ücretleri de otomatik güncellenir; ayrıca bundan sonra bu ikili için yeni ders eklerken ücret
+        buradan otomatik önerilir (elle de değiştirilebilir). Bitiş tarihini boş bırakırsanız aralık
+        "hâlâ geçerli" sayılır.
+      </p>
+      <div className="flex flex-wrap gap-3 items-end mb-4">
+        <div className="min-w-[180px]">
+          <label className="block text-sm font-medium text-gray-700 mb-1">Öğrenci</label>
+          <select
+            value={ogrenciId}
+            onChange={(e) => setOgrenciId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue bg-white"
+          >
+            <option value="">Seçiniz...</option>
+            {ogrenciler.map((o) => (
+              <option key={o.id} value={o.id}>{o.ad_soyad}</option>
+            ))}
+          </select>
+        </div>
+        <div className="min-w-[180px]">
+          <label className="block text-sm font-medium text-gray-700 mb-1">Öğretmen</label>
+          <select
+            value={ogretmenId}
+            onChange={(e) => setOgretmenId(e.target.value)}
+            className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue bg-white"
+          >
+            <option value="">Seçiniz...</option>
+            {ogretmenler.map((o) => (
+              <option key={o.id} value={o.id}>{o.brans ? `${o.ad_soyad} — ${o.brans}` : o.ad_soyad}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {ogrenciId && ogretmenId && (
+        <>
+          {seciliGecmis.length > 0 && (
+            <div className="overflow-x-auto mb-4 border border-gray-100 rounded-xl">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-gray-50 text-gray-500 text-xs uppercase">
+                    <th className="px-3 py-2 text-left">Başlangıç</th>
+                    <th className="px-3 py-2 text-left">Bitiş</th>
+                    <th className="px-3 py-2 text-right">Ücret</th>
+                    <th className="px-3 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-50">
+                  {seciliGecmis.map((u) => (
+                    <tr key={u.id}>
+                      <td className="px-3 py-2">{u.baslangic_tarihi}</td>
+                      <td className="px-3 py-2">
+                        {u.bitis_tarihi || <span className="text-gray-400">(devam ediyor)</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right font-medium">{paraFormat(u.ucret)}</td>
+                      <td className="px-3 py-2 text-right">
+                        <button type="button" onClick={() => sil(u.id)} className="text-red-500 hover:underline text-xs">
+                          Sil
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <form onSubmit={ekle} className="flex flex-wrap gap-3 items-end">
+            <div className="min-w-[140px]">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Başlangıç Tarihi</label>
+              <input
+                type="date"
+                value={baslangic}
+                onChange={(e) => setBaslangic(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue"
+              />
+            </div>
+            <div className="min-w-[160px]">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Bitiş Tarihi (boş = devam ediyor)</label>
+              <input
+                type="date"
+                value={bitis}
+                onChange={(e) => setBitis(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue"
+              />
+            </div>
+            <div className="min-w-[120px]">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Ücret (₺)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={ucret}
+                onChange={(e) => setUcret(e.target.value)}
+                placeholder="1500"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={gonderiliyor}
+              className="bg-navy text-white font-semibold px-4 py-2 rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {gonderiliyor ? 'Kaydediliyor...' : 'Ücret Aralığı Ekle'}
+            </button>
+          </form>
+          {hata && <p className="text-red-500 text-sm mt-2">{hata}</p>}
+          {basari && <p className="text-green-600 text-sm mt-2">{basari}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
 function AtamaDuzenleSatiri({ a, ogretmenler, atamalar, dersProgrami, onKaydedildi, onVazgec }) {
   const [ogretmenId, setOgretmenId] = useState(a.ogretmen_profile_id)
   const [dersUcreti, setDersUcreti] = useState(String(a.ders_ucreti))
@@ -2587,6 +2833,10 @@ export default function BireBir() {
   const [atamalar, setAtamalar] = useState([])
   const [yoklamalar, setYoklamalar] = useState([])
   const [taslaklar, setTaslaklar] = useState([])
+  // Bire Bir Ücret Geçmişi — bir öğrenci-öğretmen ikilisi için "şu tarihten şu
+  // tarihe kadar ücret şu kadardı" şeklinde tanımlanan aralıklar (kullanıcı
+  // isteğiyle eklendi, bkz. UcretGecmisiYoneticisi ve yukarıdaki fiyatiOner).
+  const [ucretGecmisi, setUcretGecmisi] = useState([])
   const [loading, setLoading] = useState(true)
   const [sadeceAktif, setSadeceAktif] = useState(true)
   const [sadeceBugun, setSadeceBugun] = useState(true)
@@ -2682,7 +2932,12 @@ export default function BireBir() {
       isYonetici
         ? tumSatirlariGetir(() => supabase.from('taslaklar').select('*').order('created_at'))
         : Promise.resolve({ data: [] }),
-    ]).then(([o, og, dp, so, a, y, t]) => {
+      // Bire Bir Ücret Geçmişi — sadece yönetici düzenleyebildiği için sadece
+      // yönetici rolünde çekiliyor (bkz. UcretGecmisiYoneticisi).
+      isYonetici
+        ? supabase.from('bire_bir_ucret_gecmisi').select('*')
+        : Promise.resolve({ data: [] }),
+    ]).then(([o, og, dp, so, a, y, t, ug]) => {
       setOgrenciler(o.data || [])
       setOgretmenler(og.data || [])
       setDersProgrami((dp.data || []).map((d) => ({ ...d, sinif_adi: d.siniflar?.ad })))
@@ -2712,6 +2967,7 @@ export default function BireBir() {
         }))
       )
       setTaslaklar(t.data || [])
+      setUcretGecmisi(ug.data || [])
       ilkYuklemeTamamRef.current = true
       setLoading(false)
     })
@@ -2948,6 +3204,7 @@ export default function BireBir() {
             yoklamalar={yoklamalar}
             sinifOgrencileri={sinifOgrencileri}
             taslaklar={taslaklar}
+            ucretGecmisi={ucretGecmisi}
             onEklendi={dersEklendiVeyaTaslaklandi}
             doldurBilgisi={doldurBilgisi}
             musaitlikTarihi={musaitlikTarihi}
@@ -2974,6 +3231,12 @@ export default function BireBir() {
             atamalar={atamalar}
             ogretmenler={aktifOgretmenler}
             dersProgrami={dersProgrami}
+            onDegisti={veriyiYenile}
+          />
+          <UcretGecmisiYoneticisi
+            ogrenciler={ogrenciler}
+            ogretmenler={aktifOgretmenler}
+            ucretGecmisi={ucretGecmisi}
             onDegisti={veriyiYenile}
           />
           <OgrenciOgretmenEkstreSecici ogrenciler={ogrenciler} />
