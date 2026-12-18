@@ -201,6 +201,20 @@ export default function AylikTahsilat() {
 
   const seciliSatir = seciliAy ? aySatirlari.get(seciliAy) : null
 
+  // Seçili ayın kalem bazında dağılımı (ör. Kurs, Bire Bir, Kantin, Kitap...)
+  // — kullanıcı isteğiyle eklendi: genel ay toplamının yanında, o ay hangi
+  // kalemden ne kadar tahsil edildiğini de göster. Büyükten küçüğe sıralı.
+  const kalemToplamlari = useMemo(() => {
+    if (!seciliSatir) return []
+    const map = new Map()
+    for (const o of seciliSatir.odemeler) {
+      map.set(o.kalem, (map.get(o.kalem) || 0) + o.tutar)
+    }
+    return [...map.entries()]
+      .map(([kalem, tutar]) => ({ kalem, tutar }))
+      .sort((a, b) => b.tutar - a.tutar)
+  }, [seciliSatir])
+
   // Seçili ayda taksidi/borcu olup bunu TAM kapatmamış (hiç ödememiş ya da
   // eksik ödemiş) öğrenciler — "Tahsilat Bekleyenler" paneli. En çok borcu
   // olan en üstte.
@@ -303,6 +317,25 @@ export default function AylikTahsilat() {
           </button>
         )}
       </div>
+
+      {/* Kalem Bazında Tahsilat — kullanıcı isteğiyle eklendi: o ay sadece
+          genel toplam değil, hangi kalemden (Kurs, Bire Bir, Kantin, Kitap,
+          Okul, Yemek, Deneme Kulübü...) ne kadar tahsil edildiği de görünsün. */}
+      {seciliSatir && kalemToplamlari.length > 0 && (
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
+          <p className="text-sm font-semibold text-gray-700 mb-3 capitalize">
+            {ayEtiketi(seciliAy)} — Kalem Bazında Tahsilat
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {kalemToplamlari.map((k) => (
+              <div key={k.kalem} className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 min-w-[150px]">
+                <p className="text-xs text-gray-500">{k.kalem}</p>
+                <p className="text-lg font-bold text-navy mt-0.5">{paraFormat(k.tutar)}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6 flex flex-wrap items-center gap-x-8 gap-y-3">
         <div>
