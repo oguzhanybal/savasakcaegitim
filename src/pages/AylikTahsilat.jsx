@@ -60,6 +60,11 @@ export default function AylikTahsilat() {
   // tıklayınca popup olarak açılıyor (GelirRaporu.jsx'teki hücre-detay
   // popup'uyla AYNI desen).
   const [bekleyenlerAcik, setBekleyenlerAcik] = useState(false)
+  // Kalem Bazında Tahsilat kutucuklarından birine tıklanınca, o kalemin o
+  // aydaki TEK TEK ödemelerini (tarih sırasına göre) gösteren popup — hangi
+  // kalem seçiliyse onun adı burada tutulur, null ise popup kapalı
+  // (kullanıcı isteğiyle eklendi, bkz. aşağıdaki secilenKalemOdemeleri).
+  const [secilenKalem, setSecilenKalem] = useState(null)
 
   useEffect(() => {
     // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): bu sayfa TÜM
@@ -215,6 +220,17 @@ export default function AylikTahsilat() {
       .sort((a, b) => b.tutar - a.tutar)
   }, [seciliSatir])
 
+  // Bir kalem kutucuğuna tıklanınca açılan popup'ın listesi — o kalemin,
+  // seçili aydaki TÜM ödemeleri (öğrenci + tarih + tutar), sayfanın genelinde
+  // seçili olan tarih sıralama yönüne (siralamaYonu) göre dizilmiş.
+  const secilenKalemOdemeleri = useMemo(() => {
+    if (!seciliSatir || !secilenKalem) return []
+    const yon = siralamaYonu === 'eskidenYeniye' ? 1 : -1
+    return seciliSatir.odemeler
+      .filter((o) => o.kalem === secilenKalem)
+      .sort((a, b) => yon * (new Date(a.tarih) - new Date(b.tarih)) || a.ogrenciAdi.localeCompare(b.ogrenciAdi, 'tr'))
+  }, [seciliSatir, secilenKalem, siralamaYonu])
+
   // Seçili ayda taksidi/borcu olup bunu TAM kapatmamış (hiç ödememiş ya da
   // eksik ödemiş) öğrenciler — "Tahsilat Bekleyenler" paneli. En çok borcu
   // olan en üstte.
@@ -323,15 +339,21 @@ export default function AylikTahsilat() {
           Okul, Yemek, Deneme Kulübü...) ne kadar tahsil edildiği de görünsün. */}
       {seciliSatir && kalemToplamlari.length > 0 && (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
-          <p className="text-sm font-semibold text-gray-700 mb-3 capitalize">
+          <p className="text-sm font-semibold text-gray-700 mb-1 capitalize">
             {ayEtiketi(seciliAy)} — Kalem Bazında Tahsilat
           </p>
+          <p className="text-xs text-gray-400 mb-3">Bir kaleme tıklayın, o ayki tek tek ödemelerini görün.</p>
           <div className="flex flex-wrap gap-3">
             {kalemToplamlari.map((k) => (
-              <div key={k.kalem} className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 min-w-[150px]">
+              <button
+                key={k.kalem}
+                type="button"
+                onClick={() => setSecilenKalem(k.kalem)}
+                className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 min-w-[150px] text-left hover:border-blue/40 hover:bg-blue-50/40 transition-colors"
+              >
                 <p className="text-xs text-gray-500">{k.kalem}</p>
                 <p className="text-lg font-bold text-navy mt-0.5">{paraFormat(k.tutar)}</p>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -482,6 +504,63 @@ export default function AylikTahsilat() {
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Kalem detay popup'ı — kullanıcı isteğiyle eklendi: yukarıdaki Kalem
+          Bazında Tahsilat kutucuklarından birine tıklanınca, o kalemin seçili
+          aydaki tek tek ödemelerini (öğrenci + tarih + tutar), sayfanın genel
+          tarih sıralama yönüne göre dizili gösterir. Aynı popup deseni
+          (Tahsilat Bekleyenler ile aynı). */}
+      {secilenKalem && (
+        <div
+          className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+          onClick={() => setSecilenKalem(null)}
+        >
+          <div
+            className="bg-gray-50 rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-navy text-white px-5 py-4 rounded-t-2xl flex items-center justify-between">
+              <div>
+                <p className="font-semibold">{secilenKalem}</p>
+                <p className="text-xs text-white/70 capitalize">
+                  {ayEtiketi(seciliAy)} ayındaki tek tek ödemeler ({secilenKalemOdemeleri.length} kayıt)
+                </p>
+              </div>
+              <button
+                onClick={() => setSecilenKalem(null)}
+                className="text-white/80 hover:text-white text-2xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5">
+              {secilenKalemOdemeleri.length === 0 ? (
+                <p className="text-gray-400 text-sm text-center py-4">Bu kalemde kayıt yok.</p>
+              ) : (
+                <>
+                  <div className="flex flex-col divide-y divide-gray-100 bg-white border border-gray-100 rounded-xl overflow-hidden">
+                    {secilenKalemOdemeleri.map((o) => (
+                      <div key={o.id} className="flex items-baseline justify-between gap-3 px-4 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-gray-800 font-medium truncate">{o.ogrenciAdi}</p>
+                          <p className="text-xs text-gray-400">{tarihFormat(o.tarih)}</p>
+                        </div>
+                        <span className="text-navy font-semibold whitespace-nowrap">{paraFormat(o.tutar)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between px-1 mt-3">
+                    <span className="text-sm font-semibold text-gray-600">Toplam</span>
+                    <span className="text-sm font-bold text-green-700">
+                      {paraFormat(secilenKalemOdemeleri.reduce((s, o) => s + o.tutar, 0))}
+                    </span>
+                  </div>
+                </>
               )}
             </div>
           </div>
