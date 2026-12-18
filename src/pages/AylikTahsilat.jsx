@@ -220,6 +220,36 @@ export default function AylikTahsilat() {
       .sort((a, b) => b.tutar - a.tutar)
   }, [seciliSatir])
 
+  // "Kalem Bazında Tahsilat" kutucuklarına, kullanıcı isteğiyle, o kalemde
+  // "normalde bu ay almamız gereken" (Beklenen) tutar da eklendi — GelirRaporu
+  // sayfasındaki AYNI borcDetayMap verisinden, sadece seçili aya göre kalem
+  // bazında toplanıyor. ÖNEMLİ FARK: "Tahsil Edilen" (kalemToplamlari) ödemenin
+  // YATTIĞI takvim ayına göre sayılır; "Beklenen" ise borcun/taksidin VADE/
+  // DÖNEM ayına göre sayılır (GelirRaporu'ndaki "Beklenen"le birebir aynı
+  // mantık) — bu yüzden bir öğrenci geçmiş ayın borcunu bu ay öderse, o ödeme
+  // "Tahsil Edilen"e bu ayda görünür ama "Beklenen"e geçmiş ayda sayılmıştır;
+  // ikisi her zaman birebir örtüşmeyebilir, aradaki fark tam da bunu gösterir.
+  const kalemKarsilastirma = useMemo(() => {
+    const map = new Map() // kalem -> { tahsilEdilen, beklenen }
+    for (const k of kalemToplamlari) {
+      map.set(k.kalem, { tahsilEdilen: k.tutar, beklenen: 0 })
+    }
+    if (seciliAy) {
+      const ogrMap = borcDetayMap.get(seciliAy)
+      if (ogrMap) {
+        for (const [, kalemMap] of ogrMap) {
+          for (const [kalem, kayit] of kalemMap) {
+            if (!map.has(kalem)) map.set(kalem, { tahsilEdilen: 0, beklenen: 0 })
+            map.get(kalem).beklenen += kayit.beklenen
+          }
+        }
+      }
+    }
+    return [...map.entries()]
+      .map(([kalem, v]) => ({ kalem, ...v }))
+      .sort((a, b) => b.tahsilEdilen - a.tahsilEdilen || b.beklenen - a.beklenen)
+  }, [kalemToplamlari, seciliAy, borcDetayMap])
+
   // Bir kalem kutucuğuna tıklanınca açılan popup'ın listesi — o kalemin,
   // seçili aydaki TÜM ödemeleri (öğrenci + tarih + tutar), sayfanın genelinde
   // seçili olan tarih sıralama yönüne (siralamaYonu) göre dizilmiş.
@@ -337,24 +367,40 @@ export default function AylikTahsilat() {
       {/* Kalem Bazında Tahsilat — kullanıcı isteğiyle eklendi: o ay sadece
           genel toplam değil, hangi kalemden (Kurs, Bire Bir, Kantin, Kitap,
           Okul, Yemek, Deneme Kulübü...) ne kadar tahsil edildiği de görünsün. */}
-      {seciliSatir && kalemToplamlari.length > 0 && (
+      {seciliSatir && kalemKarsilastirma.length > 0 && (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
           <p className="text-sm font-semibold text-gray-700 mb-1 capitalize">
             {ayEtiketi(seciliAy)} — Kalem Bazında Tahsilat
           </p>
-          <p className="text-xs text-gray-400 mb-3">Bir kaleme tıklayın, o ayki tek tek ödemelerini görün.</p>
+          <p className="text-xs text-gray-400 mb-3">
+            Bir kaleme tıklayın, o ayki tek tek ödemelerini görün. "Beklenen", o ayın vadesi/dönemi gelen taksit ve
+            aylık borçların toplamıdır (normalde almamız gereken) — "Tahsil Edilen" ise ödemenin fiilen bu takvim
+            ayında yatmış olmasıdır, bu yüzden geçmiş ay borcunun bu ay ödenmesi gibi durumlarda ikisi birebir
+            örtüşmeyebilir.
+          </p>
           <div className="flex flex-wrap gap-3">
-            {kalemToplamlari.map((k) => (
-              <button
-                key={k.kalem}
-                type="button"
-                onClick={() => setSecilenKalem(k.kalem)}
-                className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 min-w-[150px] text-left hover:border-blue/40 hover:bg-blue-50/40 transition-colors"
-              >
-                <p className="text-xs text-gray-500">{k.kalem}</p>
-                <p className="text-lg font-bold text-navy mt-0.5">{paraFormat(k.tutar)}</p>
-              </button>
-            ))}
+            {kalemKarsilastirma.map((k) => {
+              const oran = k.beklenen > 0.01 ? (k.tahsilEdilen / k.beklenen) * 100 : null
+              const eksik = k.beklenen - k.tahsilEdilen
+              return (
+                <button
+                  key={k.kalem}
+                  type="button"
+                  onClick={() => k.tahsilEdilen > 0 && setSecilenKalem(k.kalem)}
+                  disabled={k.tahsilEdilen <= 0}
+                  className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 min-w-[170px] text-left hover:border-blue/40 hover:bg-blue-50/40 transition-colors disabled:hover:bg-gray-50 disabled:hover:border-gray-100 disabled:cursor-default"
+                >
+                  <p className="text-xs text-gray-500">{k.kalem}</p>
+                  <p className="text-lg font-bold text-navy mt-0.5">{paraFormat(k.tahsilEdilen)}</p>
+                  <p className="text-xs text-gray-400 mt-1">Beklenen: {paraFormat(k.beklenen)}</p>
+                  {oran != null && (
+                    <p className={`text-xs font-semibold mt-0.5 ${eksik > 0.01 ? 'text-red-600' : 'text-green-600'}`}>
+                      %{oran.toFixed(0)} {eksik > 0.01 ? `(${paraFormat(eksik)} eksik)` : ''}
+                    </p>
+                  )}
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
