@@ -89,18 +89,36 @@ export default function KantinGunlukRapor() {
   async function veriyiYukle() {
     setYukleniyor(true)
     setHata('')
-    // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): "Tüm Zamanlar"
-    // (donem === 'hepsi') VE "Aylık Ciro" (donem === 'aylikCiro' — TÜM aylar
-    // yan yana listelendiği için o da tarih filtresiz, tüm geçmişi istiyor)
-    // seçiliyken tarih filtresi OLMADIĞI için, kurum genelinde biriken
-    // kantin_alislar satırları kolayca 1000'i geçip Supabase'in tek
-    // istekteki sınırına takılabiliyor (canlıda doğrulandı: "Genel Toplamı"
-    // gerçek toplamdan çok daha düşük çıkıyordu). "Günlük" ve "Aylık"
-    // görünümler zaten bir tarih aralığıyla sınırlı olduğu için (tek bir
-    // gün/ay 1000 satırı bulması pratikte imkansız) onlar normal sorguda
-    // kalabilir — sadece filtresiz "hepsi"/"aylikCiro" dalı sayfalanıyor.
+    // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): Supabase tek
+    // istekte en fazla 1000 satır döndürüyor. Önceleri sadece tarih
+    // filtresiz "Tüm Zamanlar"/"Aylık Ciro" dalının bu sınıra takılacağı
+    // düşünülmüştü ("tek bir ay 1000 satırı bulması pratikte imkansız"),
+    // ANCAK canlıda yanlış çıktı: yoğun aylarda (ör. Ekim 2026'da "Toplam
+    // Alış" tam 1000'de donuk görünüyordu — tipik bir kesilme belirtisi)
+    // TEK BİR AY bile 1000 satırı rahatça aşabiliyor. Bu yüzden "Günlük"
+    // dışındaki TÜM dallar ("Aylık" dahil) artık sayfalanarak çekiliyor —
+    // sadece günlük tek-gün sorgusu pratikte 1000'i geçemeyeceği için
+    // sayfalamaya gerek yok, o normal sorguda kalıyor.
     let alisRes
-    if (donem === 'hepsi' || donem === 'aylikCiro') {
+    if (donem === 'gun') {
+      alisRes = await supabase
+        .from('kantin_alislar')
+        .select('*, ogrenciler(ad_soyad)')
+        .eq('tarih', seciliTarih)
+        .order('tarih', { ascending: true })
+        .order('created_at', { ascending: true })
+    } else if (donem === 'ay') {
+      alisRes = await tumSatirlariGetir(() =>
+        supabase
+          .from('kantin_alislar')
+          .select('*, ogrenciler(ad_soyad)')
+          .gte('tarih', seciliAy)
+          .lt('tarih', ayKaydir(seciliAy, 1))
+          .order('tarih', { ascending: true })
+          .order('created_at', { ascending: true })
+      )
+    } else {
+      // 'hepsi' | 'aylikCiro' — tarih filtresiz, kurum genelinde tüm geçmiş.
       alisRes = await tumSatirlariGetir(() =>
         supabase
           .from('kantin_alislar')
@@ -108,18 +126,6 @@ export default function KantinGunlukRapor() {
           .order('tarih', { ascending: true })
           .order('created_at', { ascending: true })
       )
-    } else {
-      let sorgu = supabase
-        .from('kantin_alislar')
-        .select('*, ogrenciler(ad_soyad)')
-        .order('tarih', { ascending: true })
-        .order('created_at', { ascending: true })
-      if (donem === 'gun') {
-        sorgu = sorgu.eq('tarih', seciliTarih)
-      } else if (donem === 'ay') {
-        sorgu = sorgu.gte('tarih', seciliAy).lt('tarih', ayKaydir(seciliAy, 1))
-      }
-      alisRes = await sorgu
     }
     const [urunRes, ogrenciRes] = await Promise.all([
       supabase.from('kantin_urunler').select('*').order('ad'),
