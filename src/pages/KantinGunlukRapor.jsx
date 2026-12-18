@@ -30,7 +30,7 @@ function ayKaydir(ayBaslangicStr, adet) {
 }
 
 export default function KantinGunlukRapor() {
-  const [donem, setDonem] = useState('gun') // 'gun' | 'ay' | 'hepsi'
+  const [donem, setDonem] = useState('gun') // 'gun' | 'ay' | 'hepsi' | 'aylikCiro'
   const [seciliTarih, setSeciliTarih] = useState(bugunTarihi())
   const [seciliAy, setSeciliAy] = useState(ayBaslangici(bugunTarihi()))
   const [alislar, setAlislar] = useState([])
@@ -81,19 +81,26 @@ export default function KantinGunlukRapor() {
   // tekrar tıklanınca kapanır.
   const [secilenUrunAdi, setSecilenUrunAdi] = useState(null)
 
+  // "Aylık Ciro" sekmesinde bir ay satırına tıklanınca o ayın ürün bazında
+  // kırılımını gösteren popup için — kullanıcı isteğiyle eklendi (bkz.
+  // aylikCiroSatirlari ve secilenCiroUrunKirilimi).
+  const [secilenCiroAyi, setSecilenCiroAyi] = useState(null)
+
   async function veriyiYukle() {
     setYukleniyor(true)
     setHata('')
     // ÖNEMLİ (bkz. supabase.js → tumSatirlariGetir yorumu): "Tüm Zamanlar"
-    // (donem === 'hepsi') seçiliyken tarih filtresi OLMADIĞI için, kurum
-    // genelinde biriken kantin_alislar satırları kolayca 1000'i geçip
-    // Supabase'in tek istekteki sınırına takılabiliyor (canlıda doğrulandı:
-    // "Genel Toplamı" gerçek toplamdan çok daha düşük çıkıyordu). "Günlük" ve
-    // "Aylık" görünümler zaten bir tarih aralığıyla sınırlı olduğu için
-    // (tek bir gün/ay 1000 satırı bulması pratikte imkansız) onlar normal
-    // sorguda kalabilir — sadece filtresiz "hepsi" dalı sayfalanıyor.
+    // (donem === 'hepsi') VE "Aylık Ciro" (donem === 'aylikCiro' — TÜM aylar
+    // yan yana listelendiği için o da tarih filtresiz, tüm geçmişi istiyor)
+    // seçiliyken tarih filtresi OLMADIĞI için, kurum genelinde biriken
+    // kantin_alislar satırları kolayca 1000'i geçip Supabase'in tek
+    // istekteki sınırına takılabiliyor (canlıda doğrulandı: "Genel Toplamı"
+    // gerçek toplamdan çok daha düşük çıkıyordu). "Günlük" ve "Aylık"
+    // görünümler zaten bir tarih aralığıyla sınırlı olduğu için (tek bir
+    // gün/ay 1000 satırı bulması pratikte imkansız) onlar normal sorguda
+    // kalabilir — sadece filtresiz "hepsi"/"aylikCiro" dalı sayfalanıyor.
     let alisRes
-    if (donem === 'hepsi') {
+    if (donem === 'hepsi' || donem === 'aylikCiro') {
       alisRes = await tumSatirlariGetir(() =>
         supabase
           .from('kantin_alislar')
@@ -218,6 +225,36 @@ export default function KantinGunlukRapor() {
     }
     return [...map.entries()].sort((a, b) => b[1].tutar - a[1].tutar)
   }
+
+  // "Aylık Ciro" sekmesi — kullanıcı isteğiyle eklendi: kantinin GERÇEK
+  // cirosunu (o ay satılan ürünlerin toplam tutarı, tahsilattan BAĞIMSIZ —
+  // Aylık Tahsilat sayfasındaki "Kantin" kalemi ise öğrencilerden o ay
+  // TAHSİL EDİLEN tutarı gösterir, bu ikisi farklı şeyler) tüm aylar yan
+  // yana, tek bir tabloda gösterir. `alislar` bu sekmede (donem==='aylikCiro')
+  // TÜM zamanların kaydını tutuyor (bkz. yukarıdaki veriyiYukle), burada
+  // sadece tarihin ayına göre gruplanıyor.
+  const aylikCiroSatirlari = useMemo(() => {
+    if (donem !== 'aylikCiro') return []
+    const map = new Map() // "YYYY-MM" -> { ay, toplam, adet, alislar: [...] }
+    for (const a of alislar) {
+      if (!a.tarih) continue
+      const ay = a.tarih.slice(0, 7)
+      if (!map.has(ay)) map.set(ay, { ay, toplam: 0, adet: 0, alislar: [] })
+      const satir = map.get(ay)
+      satir.toplam += Number(a.tutar)
+      satir.adet += a.adet
+      satir.alislar.push(a)
+    }
+    return [...map.values()].sort((a, b) => (a.ay < b.ay ? 1 : -1))
+  }, [alislar, donem])
+
+  // Bir ay satırına tıklanınca açılan popup'ın ürün bazında kırılımı —
+  // urunBazindaGrupla ile AYNI mantık, sadece o aya ait kayıtlara daraltılmış.
+  const secilenCiroUrunKirilimi = useMemo(() => {
+    if (!secilenCiroAyi) return []
+    const satir = aylikCiroSatirlari.find((s) => s.ay === secilenCiroAyi)
+    return satir ? urunBazindaGrupla(satir.alislar) : []
+  }, [aylikCiroSatirlari, secilenCiroAyi])
 
   // Günlük görünümde de aynı öğrencinin aynı gün içinde aynı ürünü birden
   // fazla kez alması durumunda (ör. 3 kere su) TEK satırda toplam adediyle
@@ -373,6 +410,17 @@ export default function KantinGunlukRapor() {
         >
           Tüm Zamanlar
         </button>
+        {/* "Aylık Ciro" — kullanıcı isteğiyle eklendi: tüm ayları yan yana,
+            gerçek ciroyla (tahsilattan bağımsız) karşılaştırmalı gösterir. */}
+        <button
+          type="button"
+          onClick={() => setDonem('aylikCiro')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            donem === 'aylikCiro' ? 'bg-navy text-white' : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Aylık Ciro
+        </button>
       </div>
 
       {donem === 'gun' && (
@@ -451,6 +499,102 @@ export default function KantinGunlukRapor() {
         <p className="text-gray-400">Yükleniyor...</p>
       ) : hata ? (
         <p className="text-red-600 text-sm">{hata}</p>
+      ) : donem === 'aylikCiro' ? (
+        <>
+          <p className="text-sm text-gray-500 mb-6">
+            Kayıtlı tüm aylardaki kantin cirosu — o ay kantinde SATILAN ürünlerin toplam tutarı (öğrencilerden ne
+            kadar TAHSİL edildiğinden BAĞIMSIZ; tahsilat için Ödemeler → Aylık Tahsilat'taki "Kantin" kalemine
+            bakın). Bir aya tıklayınca o ayın ürün bazında kırılımını görebilirsiniz.
+          </p>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden mb-6">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-navy text-white text-left">
+                  <th className="px-4 py-3 font-semibold">Ay</th>
+                  <th className="px-4 py-3 font-semibold text-right">Alış Adedi</th>
+                  <th className="px-4 py-3 font-semibold text-right">Ciro</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aylikCiroSatirlari.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="px-4 py-6 text-center text-gray-400">
+                      Hiç kantin alışı kaydı yok.
+                    </td>
+                  </tr>
+                )}
+                {aylikCiroSatirlari.map((s, i) => (
+                  <tr
+                    key={s.ay}
+                    onClick={() => setSecilenCiroAyi((v) => (v === s.ay ? null : s.ay))}
+                    className={`cursor-pointer hover:bg-blue-50/50 transition-colors ${i % 2 ? 'bg-gray-50' : ''} ${
+                      secilenCiroAyi === s.ay ? 'bg-blue-50' : ''
+                    }`}
+                  >
+                    <td className="px-4 py-2.5 font-medium text-gray-800 capitalize">{ayEtiketi(s.ay + '-01')}</td>
+                    <td className="px-4 py-2.5 text-right text-gray-500">{s.adet}</td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-navy">{paraFormat(s.toplam)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {aylikCiroSatirlari.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-gray-200 bg-gray-50 font-semibold">
+                    <td className="px-4 py-3 text-gray-800">Toplam</td>
+                    <td className="px-4 py-3 text-right text-gray-600">
+                      {aylikCiroSatirlari.reduce((t, r) => t + r.adet, 0)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-green-700">
+                      {paraFormat(aylikCiroSatirlari.reduce((t, r) => t + r.toplam, 0))}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+
+          {secilenCiroAyi && (
+            <div
+              className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+              onClick={() => setSecilenCiroAyi(null)}
+            >
+              <div
+                className="bg-gray-50 rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="sticky top-0 bg-navy text-white px-5 py-4 rounded-t-2xl flex items-center justify-between">
+                  <div>
+                    <p className="font-semibold capitalize">{ayEtiketi(secilenCiroAyi + '-01')}</p>
+                    <p className="text-xs text-white/70">Ürün bazında kırılım</p>
+                  </div>
+                  <button
+                    onClick={() => setSecilenCiroAyi(null)}
+                    className="text-white/80 hover:text-white text-2xl leading-none"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="p-5">
+                  {secilenCiroUrunKirilimi.length === 0 ? (
+                    <p className="text-gray-400 text-sm text-center py-4">Bu ayda kayıt yok.</p>
+                  ) : (
+                    <div className="flex flex-col divide-y divide-gray-100 bg-white border border-gray-100 rounded-xl overflow-hidden">
+                      {secilenCiroUrunKirilimi.map(([ad, v]) => (
+                        <div key={ad} className="flex items-baseline justify-between gap-3 px-4 py-2.5">
+                          <p className="text-gray-800 font-medium">{ad}</p>
+                          <div className="text-right">
+                            <p className="text-xs text-gray-400">{v.adet} adet</p>
+                            <p className="text-navy font-semibold">{paraFormat(v.tutar)}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <>
           <div className="flex flex-wrap gap-4 mb-6">
