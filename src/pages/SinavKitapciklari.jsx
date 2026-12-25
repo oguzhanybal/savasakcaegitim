@@ -423,6 +423,13 @@ export default function SinavKitapciklari() {
   // "İndir" butonuna basılınca, o an indirilmekte olan kitapçığın id'si —
   // buton "İndiriliyor..." gösterip tekrar tıklanmayı engellesin diye.
   const [indirilenKitapcikId, setIndirilenKitapcikId] = useState(null)
+  // İndirmenin/düzenleme için PDF'in açılmasının GERÇEK yüzdesi — kullanıcı
+  // isteğiyle eklendi: eskiden supabase.storage.download() tüm dosyayı tek
+  // seferde indirip döndürdüğü için büyük PDF'lerde buton uzun süre
+  // "İndiriliyor..."/"Açılıyor..." yazısıyla donmuş gibi görünüyordu. Artık
+  // storageDosyasiniYuzdeyleIndir, Content-Length'e göre gerçek ilerlemeyi
+  // bu state'e yazıyor (hem kitapcikIndir hem kitapcikDuzenle kullanıyor).
+  const [indirmeYuzdesi, setIndirmeYuzdesi] = useState(0)
   // Sınavlar tablosundaki inline "Düzenle" — hangi sınavın adı/tarihi o an
   // düzenleniyor (id) ve o satırın taslak değerleri.
   const [duzenlenenSinavId, setDuzenlenenSinavId] = useState(null)
@@ -710,21 +717,53 @@ export default function SinavKitapciklari() {
     }
   }
 
+  // Storage'daki bir dosyayı (ör. kitapçık PDF'i) GERÇEK indirme yüzdesiyle
+  // indirir — kullanıcı isteğiyle eklendi (bkz. indirmeYuzdesi yorumu).
+  // supabase-js'in storage.download() metodu ilerleme bilgisi vermediği için
+  // (tek seferde tüm Blob'u döndürür), bunun yerine imzalı bir URL alıp
+  // fetch + ReadableStream ile, "Content-Length" header'ına göre gerçek
+  // ilerlemeyi hesaplıyoruz. onIlerleme her parça geldiğinde 0-100 arası bir
+  // sayıyla çağrılır. Content-Length sunucudan gelmezse (nadiren) yüzde hep
+  // 0 kalır, ama indirme yine de normal şekilde tamamlanır.
+  async function storageDosyasiniYuzdeyleIndir(yol, onIlerleme) {
+    const { data: imzaliUrlVerisi, error: imzaHatasi } = await supabase.storage
+      .from('sinav-kitapciklari')
+      .createSignedUrl(yol, 120)
+    if (imzaHatasi) throw imzaHatasi
+    const yanit = await fetch(imzaliUrlVerisi.signedUrl)
+    if (!yanit.ok) throw new Error(`Dosya indirilemedi (HTTP ${yanit.status})`)
+    if (!yanit.body) {
+      // Tarayıcı ReadableStream'i desteklemiyorsa (çok nadir) eski yönteme düş.
+      return await yanit.blob()
+    }
+    const toplamBoyut = Number(yanit.headers.get('content-length')) || 0
+    const okuyucu = yanit.body.getReader()
+    const parcalar = []
+    let alinanBoyut = 0
+    while (true) {
+      const { done, value } = await okuyucu.read()
+      if (done) break
+      parcalar.push(value)
+      alinanBoyut += value.length
+      if (toplamBoyut > 0) onIlerleme(Math.min(100, Math.round((alinanBoyut / toplamBoyut) * 100)))
+    }
+    return new Blob(parcalar, { type: 'application/pdf' })
+  }
+
   // Kayıtlı bir kitapçığın, Storage'a yüklenmiş ORİJİNAL PDF'ini indirir —
-  // kitapcikDuzenle() ile AYNI şekilde .download() ile blob'u çekip, tarayıcı
-  // üzerinden gerçek bir dosya indirmesi tetikler (görünmez bir <a download>
-  // linkine tıklanmış gibi). Dosya adı "sınav adı - kitapçık.pdf" olsun diye
-  // ayrıca ayarlanıyor — Storage'daki teknik yol adı (ör. "abc123/A-171....pdf")
-  // yerine admin için anlamlı bir isimle iner.
+  // blob'u çekip, tarayıcı üzerinden gerçek bir dosya indirmesi tetikler
+  // (görünmez bir <a download> linkine tıklanmış gibi). Dosya adı "sınav adı
+  // - kitapçık.pdf" olsun diye ayrıca ayarlanıyor — Storage'daki teknik yol
+  // adı (ör. "abc123/A-171....pdf") yerine admin için anlamlı bir isimle iner.
   async function kitapcikIndir(k) {
     if (!k.pdf_yolu) {
       alert('Bu kitapçık için kayıtlı bir PDF bulunamadı.')
       return
     }
     setIndirilenKitapcikId(k.id)
+    setIndirmeYuzdesi(0)
     try {
-      const { data: pdfBlobu, error } = await supabase.storage.from('sinav-kitapciklari').download(k.pdf_yolu)
-      if (error) throw error
+      const pdfBlobu = await storageDosyasiniYuzdeyleIndir(k.pdf_yolu, setIndirmeYuzdesi)
       const url = URL.createObjectURL(pdfBlobu)
       const a = document.createElement('a')
       a.href = url
@@ -738,6 +777,7 @@ export default function SinavKitapciklari() {
       alert('İndirme hatası: ' + e.message)
     } finally {
       setIndirilenKitapcikId(null)
+      setIndirmeYuzdesi(0)
     }
   }
 
@@ -929,11 +969,13 @@ export default function SinavKitapciklari() {
     setHata('')
     setBasari('')
     setDuzenlemeYukleniyorId(k.id)
+    setIndirmeYuzdesi(0)
+    setAnalizDurumu('PDF indiriliyor... %0')
     try {
-      const { data: pdfBlobu, error: indirmeHatasi } = await supabase.storage
-        .from('sinav-kitapciklari')
-        .download(k.pdf_yolu)
-      if (indirmeHatasi) throw indirmeHatasi
+      const pdfBlobu = await storageDosyasiniYuzdeyleIndir(k.pdf_yolu, (yuzde) => {
+        setIndirmeYuzdesi(yuzde)
+        setAnalizDurumu(`PDF indiriliyor... %${yuzde}`)
+      })
 
       // NOT: BURADA ders_adi/soru_no'ya göre değil, FİZİKSEL OKUMA SIRASINA
       // göre sıralıyoruz (sayfa → sütun → yukarıdan aşağı). Sebep: admin
@@ -952,7 +994,7 @@ export default function SinavKitapciklari() {
       const sayfaSayisi = belge.numPages
       const goruntuler = []
       for (let s = 1; s <= sayfaSayisi; s++) {
-        setAnalizDurumu(`Sayfa ${s}/${sayfaSayisi} açılıyor...`)
+        setAnalizDurumu(`Sayfa ${s}/${sayfaSayisi} hazırlanıyor... %${Math.round((s / sayfaSayisi) * 100)}`)
         const { dataUrl, genislik, yukseklik } = await sayfayiGoruntuyeCevir(belge, s, olcek)
         goruntuler.push({ sayfaNo: s, dataUrl, genislik, yukseklik })
       }
@@ -1556,7 +1598,15 @@ export default function SinavKitapciklari() {
       if (soruHatasi) throw soruHatasi
 
       setBasari(`✓ ${satirlar.length} soru kaydedildi. Bu kitapçık artık öğrenci hata kitapçıkları için hazır.`)
-      setSeciliSinavId('')
+      // ÖNEMLİ (kullanıcının fark ettiği hata): burası eskiden seciliSinavId'yi
+      // '' yapıyordu — sınav yeni oluşturulmuş olsa bile (ya da mevcut bir
+      // sınava ilk kitapçık eklenmiş olsa bile) bu, aşağıdaki "Cevap Anahtarı"
+      // bölümünün (seciliSinavId && seciliSinavId !== '__yeni__' şartına bağlı)
+      // aniden kaybolmasına yol açıyordu — admin cevap anahtarını yüklemek için
+      // sınavı dropdown'dan TEKRAR seçmek ya da "Düzenle"ye basmak zorunda
+      // kalıyordu. Artık az önce kaydedilen GERÇEK sinavId'ye geçiyoruz, böylece
+      // Cevap Anahtarı bölümü kayıttan hemen sonra, ekstra bir adım gerekmeden görünür.
+      setSeciliSinavId(sinavId)
       setYeniSinavAdi('')
       setYeniSinavTarihi('')
       setDosya(null)
@@ -1704,6 +1754,26 @@ export default function SinavKitapciklari() {
                       </span>
                     </td>
                     <td className="px-4 py-2 text-right whitespace-nowrap">
+                      {/* Sınavlar tablosundaki hızlı "İndir" — kullanıcı isteğiyle
+                          eklendi: önceden bu PDF'i indirmek için aşağıdaki ayrı
+                          "Kayıtlı Kitapçıklar" tablosuna inip aynı sınavı orada
+                          bulmak gerekiyordu. O sınava ait, PDF'i kayıtlı bir
+                          kitapçık varsa (A/B hangisi olursa olsun, ilk bulunan)
+                          doğrudan buradan indirilebiliyor — hem öğretmen hem
+                          yönetici görür. */}
+                      {(() => {
+                        const buSinavinKitapcigi = kitapciklar.find((kk) => kk.sinav_id === s.id && kk.pdf_yolu)
+                        if (!buSinavinKitapcigi) return null
+                        return (
+                          <button
+                            onClick={() => kitapcikIndir(buSinavinKitapcigi)}
+                            disabled={indirilenKitapcikId === buSinavinKitapcigi.id}
+                            className="text-navy text-sm font-semibold hover:underline disabled:opacity-50 mr-4"
+                          >
+                            {indirilenKitapcikId === buSinavinKitapcigi.id ? `İndiriliyor... %${indirmeYuzdesi}` : 'İndir'}
+                          </button>
+                        )
+                      })()}
                       {isYonetici && (
                         <>
                           <button
@@ -1843,7 +1913,7 @@ export default function SinavKitapciklari() {
                       disabled={indirilenKitapcikId === k.id}
                       className="text-navy text-sm font-semibold hover:underline disabled:opacity-50 mr-4"
                     >
-                      {indirilenKitapcikId === k.id ? 'İndiriliyor...' : 'İndir'}
+                      {indirilenKitapcikId === k.id ? `İndiriliyor... %${indirmeYuzdesi}` : 'İndir'}
                     </button>
                     {isYonetici && (
                       <>
@@ -1852,7 +1922,7 @@ export default function SinavKitapciklari() {
                           disabled={duzenlemeYukleniyorId !== null}
                           className="text-navy text-sm font-semibold hover:underline disabled:opacity-50 mr-4"
                         >
-                          {duzenlemeYukleniyorId === k.id ? 'Açılıyor...' : 'Düzenle'}
+                          {duzenlemeYukleniyorId === k.id ? `Açılıyor... %${indirmeYuzdesi}` : 'Düzenle'}
                         </button>
                         <button
                           onClick={() => kitapcikSil(k)}
