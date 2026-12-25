@@ -726,28 +726,54 @@ export default function SinavKitapciklari() {
   // sayıyla çağrılır. Content-Length sunucudan gelmezse (nadiren) yüzde hep
   // 0 kalır, ama indirme yine de normal şekilde tamamlanır.
   async function storageDosyasiniYuzdeyleIndir(yol, onIlerleme) {
-    const { data: imzaliUrlVerisi, error: imzaHatasi } = await supabase.storage
-      .from('sinav-kitapciklari')
-      .createSignedUrl(yol, 120)
-    if (imzaHatasi) throw imzaHatasi
-    const yanit = await fetch(imzaliUrlVerisi.signedUrl)
-    if (!yanit.ok) throw new Error(`Dosya indirilemedi (HTTP ${yanit.status})`)
-    if (!yanit.body) {
-      // Tarayıcı ReadableStream'i desteklemiyorsa (çok nadir) eski yönteme düş.
-      return await yanit.blob()
+    // NOT: Bazı dosyalarda (ör. imzalı URL'e CDN/ağ katmanında ara sıra eksik
+    // ya da bozuk içerik dönmesi gibi uçtaki nadir bir durumda) bu yüzdeli
+    // akış bozuk bir Blob üretebiliyor — bu da "Invalid PDF structure" gibi
+    // bir hataya yol açabilir, HALBUKİ dosyanın kendisi Storage'da sapasağlam
+    // durabilir. Böyle bir şey sezilirse (indirilen boyut beklenenden az,
+    // Blob boş, ya da akışın kendisi hata verirse) sessizce ESKİ, kanıtlanmış
+    // .download() yöntemine düşülüyor — kullanıcı asla "dosya bozuk" diye
+    // yanlış bir sonuçla karşılaşmasın ve zaten üzerinde çalıştığı (ör. elle
+    // soru kutucukları çizdiği) bir kitapçığı açabilsin diye.
+    try {
+      const { data: imzaliUrlVerisi, error: imzaHatasi } = await supabase.storage
+        .from('sinav-kitapciklari')
+        .createSignedUrl(yol, 120)
+      if (imzaHatasi) throw imzaHatasi
+      const yanit = await fetch(imzaliUrlVerisi.signedUrl)
+      if (!yanit.ok) throw new Error(`Dosya indirilemedi (HTTP ${yanit.status})`)
+      if (!yanit.body) {
+        // Tarayıcı ReadableStream'i desteklemiyorsa (çok nadir) eski yönteme düş.
+        const blob = await yanit.blob()
+        if (blob.size === 0) throw new Error('İndirilen dosya boş geldi')
+        return blob
+      }
+      const toplamBoyut = Number(yanit.headers.get('content-length')) || 0
+      const okuyucu = yanit.body.getReader()
+      const parcalar = []
+      let alinanBoyut = 0
+      while (true) {
+        const { done, value } = await okuyucu.read()
+        if (done) break
+        parcalar.push(value)
+        alinanBoyut += value.length
+        if (toplamBoyut > 0) onIlerleme(Math.min(100, Math.round((alinanBoyut / toplamBoyut) * 100)))
+      }
+      if (toplamBoyut > 0 && alinanBoyut < toplamBoyut) {
+        throw new Error(`İndirme eksik kaldı (${alinanBoyut}/${toplamBoyut} byte)`)
+      }
+      const blob = new Blob(parcalar, { type: 'application/pdf' })
+      if (blob.size === 0) throw new Error('İndirilen dosya boş geldi')
+      return blob
+    } catch (akisHatasi) {
+      console.warn('Yüzdeli indirme başarısız oldu, eski (yüzdesiz) yönteme düşülüyor:', akisHatasi)
+      onIlerleme(100)
+      const { data: pdfBlobu, error: indirmeHatasi } = await supabase.storage
+        .from('sinav-kitapciklari')
+        .download(yol)
+      if (indirmeHatasi) throw indirmeHatasi
+      return pdfBlobu
     }
-    const toplamBoyut = Number(yanit.headers.get('content-length')) || 0
-    const okuyucu = yanit.body.getReader()
-    const parcalar = []
-    let alinanBoyut = 0
-    while (true) {
-      const { done, value } = await okuyucu.read()
-      if (done) break
-      parcalar.push(value)
-      alinanBoyut += value.length
-      if (toplamBoyut > 0) onIlerleme(Math.min(100, Math.round((alinanBoyut / toplamBoyut) * 100)))
-    }
-    return new Blob(parcalar, { type: 'application/pdf' })
   }
 
   // Kayıtlı bir kitapçığın, Storage'a yüklenmiş ORİJİNAL PDF'ini indirir —
