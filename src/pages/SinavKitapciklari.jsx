@@ -1567,6 +1567,24 @@ export default function SinavKitapciklari() {
       let dosyaYolu =
         duzenlenenKitapcik && duzenlenenKitapcik.kitapcik === kitapcikTuru ? duzenlenenKitapcik.pdf_yolu : null
       if (dosya) {
+        // GÜVENLİK KİLİDİ #2 (bu olay üzerine eklendi -- 25.12.2026 "8. AYT"
+        // vakası): "Kitapçık PDF'i" input'u accept="application/pdf" ile
+        // işaretli olsa da, bazı işletim sistemi dosya seçicileri (ör.
+        // Android'de "Tüm dosyalar" seçeneği) kullanıcının FARKLI bir dosya
+        // (ör. cevap anahtarı .xlsx'i) seçmesine izin verebiliyor. Eskiden
+        // seçilen dosyanın GERÇEK türüne bakılmadan doğrudan Storage'a
+        // yükleniyordu (contentType: 'application/pdf' sadece bir ETİKET,
+        // gerçek baytları doğrulamıyor) -- bu da bir admin'in yanlışlıkla
+        // Excel dosyası seçtiği bir kitapçığın pdf_yolu'sunun sessizce bozuk
+        // bir dosyaya işaret etmesine (ve PDF açılamaz hale gelmesine) yol
+        // açmıştı. Şimdi, tarayıcı dosyanın türünü bildiriyorsa (dosya.type
+        // boş olabilir, o zaman kontrol atlanır) ve açıkça PDF DEĞİLSE,
+        // yükleme hiç başlamadan net bir hata gösteriliyor.
+        if (dosya.type && dosya.type !== 'application/pdf') {
+          throw new Error(
+            `Seçtiğiniz dosya bir PDF değil (${dosya.type}). Lütfen "Kitapçık PDF'i" alanına kitapçığın taranmış PDF dosyasını seçin.`
+          )
+        }
         dosyaYolu = `${sinavId}/${kitapcikTuru}-${Date.now()}.pdf`
         const { error: yuklemeHatasi } = await supabase.storage
           .from('sinav-kitapciklari')
