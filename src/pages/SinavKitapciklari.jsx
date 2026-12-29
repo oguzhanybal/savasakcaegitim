@@ -453,6 +453,16 @@ export default function SinavKitapciklari() {
   const [yeniSinavTuru, setYeniSinavTuru] = useState('TYT')
   const [kitapcikTuru, setKitapcikTuru] = useState('A')
   const [dosya, setDosya] = useState(null)
+  // "Kitapçığı Analiz Et" OTOMATİK TESPİT için opsiyonel ipucu: admin bu
+  // kitapçıkta TOPLAM kaç soru olduğunu biliyorsa (ör. TYT=120) buraya
+  // yazabilir. Her PDF'in tarama kalitesi/kenar boşluğu farklı olduğu için
+  // tek bir sabit ayar hiçbir zaman HER kitapçıkta işe yaramıyor — bunun
+  // yerine, tespit edilen soru sayısı bu hedefin BELİRGİN ŞEKİLDE altında
+  // kalırsa (bkz. analizEt), sistem KENDİ KENDİNE daha gevşek ayarlarla
+  // (ardışıklık filtresini gevşeterek, bkz. kitapcikOcr.js) tekrar dener —
+  // admin'in her kitapçık için elle ayar/tekrar deneme yapmasına gerek
+  // kalmadan. Boş bırakılırsa davranış ÖNCEKİ (tek geçişli) haliyle aynıdır.
+  const [beklenenSoruSayisi, setBeklenenSoruSayisi] = useState('')
 
   // Zaten kaydedilmiş bir kitapçığı DÜZENLEME modunda mı çalışıyoruz —
   // doluysa kaydet() PDF'i yeniden yüklemek yerine mevcut pdf_yolu'nu
@@ -1346,6 +1356,35 @@ export default function SinavKitapciklari() {
       // numaralandırmalar burada elenir (bkz. kitapcikOcr.js açıklaması).
       let guvenilirAdaylar = ardisikDiziyeGoreFiltrele(tumAdaylarSirali)
       let siraFiltresiUygulanmadi = false
+      let hedefNotu = ''
+
+      // Her kitapçığın taraması/kenar boşluğu farklı olduğu için TEK bir
+      // sabit ayar hiçbir zaman HER PDF'te işe yaramaz — admin "beklenen
+      // soru sayısı"nı girmişse (bkz. yukarıdaki beklenenSoruSayisi state'i),
+      // bunu HEDEF olarak kullanıp otomatik olarak kendi kendine daha
+      // TOLERANSLI ayarlarla tekrar deniyoruz. YENİDEN OCR YAPMIYORUZ (maliyet
+      // yok) — sadece aynı ham adaylar üzerinde ardışıklık filtresini
+      // (ardisikDiziyeGoreFiltrele) gevşetiyoruz. Mantık: OCR birkaç
+      // sayfada/sütunda numaraları kaçırırsa, bir sonraki GERÇEK numarayla
+      // arada beklenenden büyük bir sıçrama oluşur ve zincir TAM ORADAN
+      // kopar — kopan noktadan sonraki tüm gerçek sorular da (yeni, kısa bir
+      // zincir sayıldıkları için) elenmiş olur. maksimumSicrama'yı artırmak
+      // bu kopmaları köprüler.
+      const hedefSayi = parseInt(beklenenSoruSayisi, 10)
+      const hedefGecerli = Number.isFinite(hedefSayi) && hedefSayi > 0
+      if (hedefGecerli && guvenilirAdaylar.length < hedefSayi * 0.9) {
+        const denemeler = [
+          { minDizi: 2, sicrama: 20 },
+          { minDizi: 2, sicrama: 40 },
+        ]
+        for (const d of denemeler) {
+          const deneme = ardisikDiziyeGoreFiltrele(tumAdaylarSirali, d.minDizi, d.sicrama)
+          if (deneme.length > guvenilirAdaylar.length) guvenilirAdaylar = deneme
+          if (guvenilirAdaylar.length >= hedefSayi * 0.9) break
+        }
+        hedefNotu = ` Beklenen soru sayısı (${hedefSayi}) girilmişti — bu yüzden sıralama filtresi otomatik olarak daha toleranslı tekrar denendi, sonuçta ${guvenilirAdaylar.length} soru bulundu.`
+      }
+
       // Güvenlik: taramanın kalitesi düşükse bu filtre HER ŞEYİ eleyebilir —
       // o zaman admin'i elle işaretlemeye tek başına bırakmak yerine,
       // filtrelemeden önceki (daha ham ama en azından dolu) listeye geri
@@ -1386,9 +1425,13 @@ export default function SinavKitapciklari() {
         setBasari(
           `${tumSorular.length} olası soru tespit edildi. Bu taramanın kalitesi düşük olduğu için sıralama kontrolü hiçbir şey bulamadı, o yüzden TÜM adaylar (yönerge gibi yanlış olanlar dahil) gösteriliyor — her birini dikkatlice gözden geçirip yanlış olanları "Bu Soruyu Sil" ile çıkarın.`
         )
+      } else if (hedefGecerli && tumSorular.length < hedefSayi * 0.9) {
+        setBasari(
+          `${tumSorular.length} olası soru tespit edildi (girdiğiniz beklenen sayı: ${hedefSayi}).${hedefNotu} Hâlâ hedefin altında — bu kitapçıkta OCR'ın güvenilir okuyamadığı sayfalar/sütunlar olabilir, eksik kalanları aşağıdan "Soru Ekle" ile elle tamamlayabilir ya da "Hızlı Elle İşaretle"ye geçebilirsiniz.`
+        )
       } else {
         setBasari(
-          `${tumSorular.length} olası soru tespit edildi (yönerge gibi kısa/kopuk numaralar otomatik elendi). Bu bir İLK TAHMİN — şimdi her birinin ders adını/numarasını girip kutucuğu gerekirse düzeltin.`
+          `${tumSorular.length} olası soru tespit edildi (yönerge gibi kısa/kopuk numaralar otomatik elendi).${hedefNotu} Bu bir İLK TAHMİN — şimdi her birinin ders adını/numarasını girip kutucuğu gerekirse düzeltin.`
         )
       }
     } catch (e) {
@@ -2139,6 +2182,17 @@ export default function SinavKitapciklari() {
               className="w-full text-sm"
             />
           </div>
+          <div className="w-36">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Beklenen soru sayısı</label>
+            <input
+              type="number"
+              min="1"
+              placeholder="ör. 120"
+              value={beklenenSoruSayisi}
+              onChange={(e) => setBeklenenSoruSayisi(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue text-sm"
+            />
+          </div>
           <button
             type="button"
             onClick={analizEt}
@@ -2156,6 +2210,11 @@ export default function SinavKitapciklari() {
             {analizEdiliyor ? 'Hazırlanıyor...' : 'Hızlı Elle İşaretle (OCR\'sız)'}
           </button>
         </div>
+        <p className="text-xs text-gray-400 mt-1">
+          "Beklenen soru sayısı" opsiyoneldir (ör. TYT için 120) — girerseniz, tespit edilen soru sayısı bunun
+          belirgin altında kalırsa sistem otomatik olarak daha toleranslı ayarlarla tekrar dener (yeniden OCR
+          yapmaz, sadece aynı taramayı yeniden değerlendirir). Boş bırakırsanız davranış değişmez.
+        </p>
         <p className="text-xs text-gray-400 mt-2">
           Grafik/tablo/resim içeren, düzensiz uzunlukta sorulardan oluşan kitapçıklarda (ör. AYT Matematik) OCR
           çoğu soruyu bulamayabilir — bu durumda "Hızlı Elle İşaretle" ile her sorunun sol üst köşesine sırayla
