@@ -187,49 +187,82 @@ export async function sayfadaSoruNumaralariniTespitEt(worker, canvas, sayfaGenis
   const ustSinir = sayfaYuksekligi * 0.06
   const altSinir = sayfaYuksekligi * 0.95
 
-  // Şerit genişliği: yarı sütun genişliğinin %20'si. Soru numaraları normal
-  // sayfa kenar boşluğunun (%5-10) hemen bitişiğinde başlar; %20 payı, sayfa
-  // kenar boşluğu biraz farklı kitapçıklarda değişse bile numaraları
-  // kırpmadan yakalamak için yeterli güvenlik marjı bırakıyor.
-  const seritGenisligiOrani = 0.2
-  const seritler = [
-    { x0: 0, x1: ortaX * seritGenisligiOrani },
-    { x0: ortaX, x1: ortaX + ortaX * seritGenisligiOrani },
-  ]
+  // Şerit genişliği: yarı sütun genişliğinin bir oranı. Soru numaraları normal
+  // sayfa kenar boşluğunun (%5-10) hemen bitişiğinde başlar. ÖNCEDEN %20
+  // kullanılıyordu — ama kenar boşluğu biraz daha geniş olan ya da numarası
+  // biraz daha içeride başlayan kitapçıklarda bu şerit numarayı TAMAMEN
+  // dışarıda bırakıp o sayfada sıfır aday bulunmasına yol açabiliyordu (admin
+  // geri bildirimi: otomatik tespit soruları "tam bulamıyor"). %30'a çıkarmak
+  // bu payı artırıyor; aşağıdaki GENISLETILMIS_SERIT_ORANI ise, bir sayfada
+  // hiç/çok az aday bulunursa o sayfayı DAHA GENİŞ bir şeritle tekrar tarayan
+  // bir güvenlik ağı (bkz. aşağıdaki tekrar deneme bloğu).
+  const seritGenisligiOrani = 0.3
+  const genisletilmisSeritOrani = 0.55
+  // Bir şeritte bu sayıdan AZ aday bulunursa (ör. 0 ya da 1), o şeridin
+  // numaraları muhtemelen daha içeride başlıyordur — şeridi genişletip
+  // SADECE o yarıyı tekrar tarıyoruz. Gerçekten boş bir yarı (ör. tek sütunlu
+  // bir sayfanın sağ yarısı) için bu tekrar deneme ekstra birkaç saniye
+  // sürer ama yanlışlıkla asıl soruları atlamaktan daha iyidir.
+  const azAdaySiniri = 2
+  // Güven eşiği ÖNCEDEN 30'du — dar şeritte izole, bazen hafif kesilmiş
+  // rakamlar Tesseract'tan gerçekte doğru olsa bile düşük güven puanı
+  // alabiliyordu, bu da onları baştan eliyordu. Zaten SADECE rakam+nokta
+  // tanınabildiği için (tessedit_char_whitelist) düşük güvenli bir sonuç bile
+  // neredeyse her zaman gerçek bir rakamdır — asıl güvenlik, aşağıdaki
+  // ardışıklık filtresinden (ardisikDiziyeGoreFiltrele) geliyor. Eşiği
+  // düşürmek "tam bulamama" sorununu azaltıyor.
+  const guvenEsigi = 10
 
-  const adaylar = []
-  for (let i = 0; i < seritler.length; i++) {
-    const serit = seritler[i]
-    const seritGenislik = Math.max(1, Math.round(serit.x1 - serit.x0))
+  async function seridiTara(x0, x1) {
+    const seritGenislik = Math.max(1, Math.round(x1 - x0))
     const seritCanvasHam = document.createElement('canvas')
     seritCanvasHam.width = seritGenislik
     seritCanvasHam.height = sayfaYuksekligi
     const ctxHam = seritCanvasHam.getContext('2d')
-    ctxHam.drawImage(canvas, serit.x0, 0, seritGenislik, sayfaYuksekligi, 0, 0, seritGenislik, sayfaYuksekligi)
+    ctxHam.drawImage(canvas, x0, 0, seritGenislik, sayfaYuksekligi, 0, 0, seritGenislik, sayfaYuksekligi)
 
     // OCR'a HAM (soluk/gri tonlamalı olabilen) şerit yerine, Otsu eşiklemesiyle
     // siyah-beyaza çevrilmiş yüksek kontrastlı hâlini veriyoruz — bkz.
     // ocrIcinGriVeKontrastliCanvasUret açıklaması.
     const seritCanvas = ocrIcinGriVeKontrastliCanvasUret(seritCanvasHam)
-
     const { data } = await worker.recognize(seritCanvas)
-    if (ilerlemeCallback) ilerlemeCallback((i + 1) / seritler.length)
 
+    const sonuc = []
     const kelimeler = (data.words || []).filter((w) => w.text && w.text.trim())
     for (const w of kelimeler) {
       const metin = w.text.trim()
       if (!/^\d{1,3}\.?$/.test(metin)) continue
-      if (w.confidence < 30) continue
+      if (w.confidence < guvenEsigi) continue
       const gercekY = w.bbox.y0
       if (gercekY < ustSinir || gercekY > altSinir) continue
-      adaylar.push({
+      sonuc.push({
         metin,
-        x: serit.x0 + w.bbox.x0,
+        x: x0 + w.bbox.x0,
         y: gercekY,
         genislik: w.bbox.x1 - w.bbox.x0,
         yukseklik: w.bbox.y1 - w.bbox.y0,
       })
     }
+    return sonuc
+  }
+
+  const seritler = [
+    { x0: 0, x1: ortaX * seritGenisligiOrani, genisX1: ortaX * genisletilmisSeritOrani },
+    { x0: ortaX, x1: ortaX + ortaX * seritGenisligiOrani, genisX1: ortaX + ortaX * genisletilmisSeritOrani },
+  ]
+
+  const adaylar = []
+  for (let i = 0; i < seritler.length; i++) {
+    const serit = seritler[i]
+    let buSeritAdaylari = await seridiTara(serit.x0, serit.x1)
+    if (buSeritAdaylari.length < azAdaySiniri) {
+      // İlk (dar) tarama neredeyse hiçbir şey bulamadı — numaralar muhtemelen
+      // daha içeride başlıyor. Aynı yarıyı daha geniş bir şeritle tekrar tara.
+      const genisAdaylar = await seridiTara(serit.x0, serit.genisX1)
+      if (genisAdaylar.length > buSeritAdaylari.length) buSeritAdaylari = genisAdaylar
+    }
+    adaylar.push(...buSeritAdaylari)
+    if (ilerlemeCallback) ilerlemeCallback((i + 1) / seritler.length)
   }
   return adaylar
 }
