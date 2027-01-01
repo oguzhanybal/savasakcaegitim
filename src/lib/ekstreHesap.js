@@ -36,15 +36,52 @@ function tarihStr(y, m, d) {
 // Bir ödemenin "kalem" alanı tam eşleşme değilse de (ör. "Okul - Devreden Ödeme")
 // ilgili kalemle başlıyorsa sayılır — devreden (eski sistemden gelen) ödemeler de
 // borç hesabına dahil edilsin diye.
-export function odemeToplamKalem(odemeler, kalemAdi, hedefAy) {
+// altSinirTarih/ustSinirTarih (opsiyonel): ödemeleri belirli bir TARİH
+// aralığına kısıtlar (bkz. sozlesmeKalemHesapla'daki "aynı kalemde birden
+// fazla sözleşme" açıklaması) — sadece bir öğrencide AYNI kalem adında
+// (ör. dondurulmuş eski "Kurs" + yeni "Kurs") birden fazla sözleşme varsa
+// devreye girer, normal (tek sözleşmeli) durumda ikisi de null kalır ve
+// davranış ÖNCEKİYLE TAMAMEN AYNI kalır.
+export function odemeToplamKalem(odemeler, kalemAdi, hedefAy, altSinirTarih = null, ustSinirTarih = null) {
   const hedefIndex = ayIndexOf(hedefAy)
   return odemeler
     .filter((o) => o.kalem && o.kalem.startsWith(kalemAdi))
     .filter((o) => {
       const t = new Date(o.tarih)
+      if (altSinirTarih && t < altSinirTarih) return false
+      if (ustSinirTarih && t >= ustSinirTarih) return false
       return ayIndexOf({ yil: t.getFullYear(), ay: t.getMonth() + 1 }) <= hedefIndex
     })
     .reduce((t, o) => t + Number(o.tutar), 0)
+}
+
+// Bir öğrencide AYNI kalem adıyla (ör. "Kurs") birden fazla sözleşme olabilir
+// — en sık senaryo: bir sözleşme DONDURULUP (bkz. Muhasebe.jsx
+// sozlesmeDondurmayiKaydet) öğrenci için aynı kalemde YENİ bir sözleşme
+// yapılması (ör. yeniden kayıt, farklı bir paket). Ödemeler sözleşme id'siyle
+// değil SADECE kalem ADIYLA eşleştiği için (bkz. odemeToplamKalem —
+// o.kalem.startsWith(kalemAdi)), böyle durumda ESKİ sözleşmenin TÜM geçmiş
+// ödemeleri YANLIŞLIKLA YENİ sözleşmeye de sayılıp devasa bir "Fazla Ödeme
+// (Alacaklı)" göstermesine yol açıyordu (gerçek olay: 25.12.2026'da dondurulan
+// bir "Kurs" sözleşmesinin 287.000 TL'lik geçmiş ödemesi, aynı gün açılan
+// 20.500 TL'lik yeni "Kurs" sözleşmesinde de "+266.500 TL alacaklı" olarak
+// görünmüştü). Bunu önlemek için: aynı (ogrenci_id, kalem) için sözleşmeler
+// ilk taksit tarihine göre sıralanır, her sözleşme SADECE kendi başlangıcından
+// bir SONRAKİ aynı kalem sözleşmesinin başlangıcına kadar olan ödemeleri
+// kendine sayar (tek sözleşmeli — ezici çoğunluktaki — durumda liste zaten
+// tek elemanlı olduğu için sınır hesaplanmaz, davranış değişmez).
+function ayniKalemOdemePenceresi(sozlesme, tumSozlesmeler) {
+  if (!sozlesme.ilk_taksit_tarihi || !Array.isArray(tumSozlesmeler)) return { altSinirTarih: null, ustSinirTarih: null }
+  const ayniKalem = tumSozlesmeler
+    .filter((d) => d.kalem === sozlesme.kalem && d.ilk_taksit_tarihi)
+    .sort((a, b) => (a.ilk_taksit_tarihi < b.ilk_taksit_tarihi ? -1 : a.ilk_taksit_tarihi > b.ilk_taksit_tarihi ? 1 : 0))
+  if (ayniKalem.length <= 1) return { altSinirTarih: null, ustSinirTarih: null }
+  const kendiIndex = ayniKalem.findIndex((d) => d.id === sozlesme.id)
+  if (kendiIndex === -1) return { altSinirTarih: null, ustSinirTarih: null }
+  return {
+    altSinirTarih: kendiIndex > 0 ? new Date(sozlesme.ilk_taksit_tarihi) : null,
+    ustSinirTarih: kendiIndex < ayniKalem.length - 1 ? new Date(ayniKalem[kendiIndex + 1].ilk_taksit_tarihi) : null,
+  }
 }
 
 // ============================================================================
@@ -53,7 +90,12 @@ export function odemeToplamKalem(odemeler, kalemAdi, hedefAy) {
 // TOPLAM" karşılaştırılır (tek bir ayın taksiti değil, kümülatif bakiye).
 // Böylece ödenmeyen taksit otomatik olarak bir sonraki aya da taşınır.
 // ============================================================================
-export function sozlesmeKalemHesapla(sozlesme, odemeler, seciliAy) {
+// digerSozlesmeler (opsiyonel): öğrencinin TÜM sözleşmeleri — sadece aynı
+// kalem adında birden fazla sözleşme varsa (ör. dondurulup yenilenen "Kurs")
+// ödeme eşleştirmesini doğru sözleşmeye bölmek için kullanılır (bkz.
+// ayniKalemOdemePenceresi). Verilmezse (ör. eski bir çağıran) davranış
+// ÖNCEKİYLE AYNI kalır.
+export function sozlesmeKalemHesapla(sozlesme, odemeler, seciliAy, digerSozlesmeler = null) {
   // ÖZEL PLAN — veli, standart "toplamı taksit sayısına eşit böl" yerine ayı
   // ayına (hatta güne) farklı tutar ödemek isterse (ör. 15 Ekim 500, 20 Kasım
   // 300), sözleşmede ozel_plan_mi=true olur ve ozel_taksitler
@@ -142,7 +184,8 @@ export function sozlesmeKalemHesapla(sozlesme, odemeler, seciliAy) {
   const { toplam: oncekiJ } = sayilanKisim(oncekiIndex)
 
   const hedefAyObj = ayBittiMi ? ayEkle(seciliAy, 1) : { yil: seciliYil, ay: seciliAyNo }
-  const odenen = odemeToplamKalem(odemeler, sozlesme.kalem, hedefAyObj)
+  const { altSinirTarih, ustSinirTarih } = ayniKalemOdemePenceresi(sozlesme, digerSozlesmeler)
+  const odenen = odemeToplamKalem(odemeler, sozlesme.kalem, hedefAyObj, altSinirTarih, ustSinirTarih)
 
   // Ödemeler kümülatif olarak en eski taksitten başlayarak kapatılıyor —
   // taksitler artık farklı tutarlı olabildiği için M (kaç taksit TAM
@@ -329,7 +372,7 @@ export function gunAnahtari(tarihStr) {
 // Bir öğrencinin TÜM kalemlerini (sözleşme + aylık) tek listede hesaplar.
 export function ogrenciSatirlariHesapla(sozlesmeler, aylikBorclar, odemeler, seciliAy) {
   return [
-    ...sozlesmeler.map((s) => sozlesmeKalemHesapla(s, odemeler, seciliAy)),
+    ...sozlesmeler.map((s) => sozlesmeKalemHesapla(s, odemeler, seciliAy, sozlesmeler)),
     ...['Bire Bir', 'Yemek', 'Kantin'].map((k) => aylikKalemHesapla(k, aylikBorclar, odemeler, seciliAy)),
   ].filter(Boolean)
 }
@@ -345,7 +388,7 @@ export function ogrenciSatirlariHesapla(sozlesmeler, aylikBorclar, odemeler, sec
 export function fazlaOdemeleriHesapla(sozlesmeler, aylikBorclar, odemeler) {
   const buAy = new Date().toISOString().slice(0, 7)
   const satirlar = [
-    ...sozlesmeler.map((s) => sozlesmeKalemHesapla(s, odemeler, buAy)),
+    ...sozlesmeler.map((s) => sozlesmeKalemHesapla(s, odemeler, buAy, sozlesmeler)),
     ...['Bire Bir', 'Yemek', 'Kantin'].map((k) => aylikKalemHesapla(k, aylikBorclar, odemeler, buAy)),
   ].filter(Boolean)
   return satirlar
